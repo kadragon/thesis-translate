@@ -13,12 +13,13 @@ from hwpx import HwpxDocument
 from src.core.alignment import PAGE_MARKER
 from src.core.paper_pdf import (
     ABSTRACT,
-    REFERENCES,
     TABLE_CAPTION,
     TABLE_NOTE,
     Bibliography,
     PaperTable,
     heading_level,
+    is_back_matter_heading,
+    is_reference_heading,
     text_key,
 )
 
@@ -36,6 +37,12 @@ _BOX_VERTICAL_MARGIN = 340
 _WIDE_CHARACTERS = {"F", "W"}
 
 _ANNOTATION = re.compile(r"^\s*\(([^()]+)\)")
+# Allow grammatical endings on a Korean term without splitting compounds
+# such as 학습자 when the glossary only maps 학습.
+_TERM_END = (
+    r"(?=$|[^\w]|(?:은|는|이|가|을|를|에|에서|에게|의|와|과|도|만|로|으로|"
+    r"부터|까지|보다|처럼|라고|이라는|이다|하고|하며|하는|했다|한다)(?:은|는|도|만)?(?!\w))"
+)
 _SOURCE_LINE = re.compile(r"^(?:출처|source)\s*:\s*", re.IGNORECASE)
 _NUMBERED_MARKUP = re.compile(r"^#{1,3}\s+")
 _SECONDARY_ABSTRACT = re.compile(r"^(?:resumen|resumo)$", re.IGNORECASE)
@@ -55,7 +62,7 @@ class _TermNotes:
         self.used: set[str] = set()
         keys = sorted(self.terms, key=len, reverse=True)
         self.pattern = (
-            re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, keys)) + ")")
+            re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, keys)) + ")" + _TERM_END)
             if keys
             else None
         )
@@ -257,8 +264,8 @@ class _Document:
             ("번역일", translated_on.isoformat()),
             ("번역·검토", "AI 번역 후 검토"),
         )
-        # An inline HWPX table uses the stored cell height on some readers.
-        # Budget enough room for wrapping rather than leaving the default height.
+        # Reserve the full wrapped bibliography height so the text below the
+        # floating box paginates within the body area.
         spec = _STYLE_SPECS["meta"]
         width = self.width - 2 * _BOX_SIDE_MARGIN
         line_height = spec.size * spec.spacing + spec.after
@@ -275,6 +282,7 @@ class _Document:
             width=self.width,
             height=height,
             border_fill_id_ref=self.border,
+            treat_as_char=False,
         )
         table.set_cell_border_fill(0, 0, self.shaded)
         table.set_in_margins(
@@ -358,8 +366,12 @@ class _Document:
 
 
 def _running_title(bibliography: Bibliography, title: str) -> str:
-    first_author, separator, _ = bibliography.authors.partition(",")
-    author_year = first_author + (" 외" if separator else "")
+    authors = re.split(r"\s*;\s*|\s+(?:and|&)\s+", bibliography.authors)
+    if len(authors) == 1 and "," in authors[0]:
+        names = [name.strip() for name in authors[0].split(",")]
+        if all(len(name.split()) > 1 for name in names):
+            authors = names
+    author_year = authors[0] + (" 외" if len(authors) > 1 else "")
     if bibliography.year:
         author_year += f"({bibliography.year})" if author_year else bibliography.year
     short = title.split(":", 1)[0]
@@ -425,8 +437,6 @@ def _table_at(
     note_text = next_block[1] if has_note else ""
     translated_note = TABLE_NOTE.fullmatch(note_text)
     note = translated_note[1] if translated_note else note_text
-    if extra and extra.note != original.note:
-        note = extra.note
     return (
         _table_with_translation(original, extra or original, title, note),
         original,
@@ -434,24 +444,63 @@ def _table_at(
     )
 
 
+def _citation_start(blocks: list[tuple[str, str]]) -> int:
+    """Only the closing source blocks describe the paper itself."""
+    start = len(blocks)
+    while start and _SOURCE_LINE.match(blocks[start - 1][1]):
+        start -= 1
+    if start:
+        before = blocks[start - 1][0]
+        if TABLE_CAPTION.fullmatch(before) or TABLE_NOTE.fullmatch(before):
+            return min(start + 1, len(blocks))
+    return start
+
+
+def _reference_start(blocks: list[tuple[str, str]]) -> int | None:
+    return next(
+        (i for i in reversed(range(len(blocks))) if is_reference_heading(blocks[i][0])),
+        None,
+    )
+
+
+def _reference_blocks(references: list[str]) -> Iterator[tuple[str, str, str]]:
+    yield "References", "참고문헌", "h1"
+    for entry in references:
+        yield entry, entry, "reference"
+
+
+def _place_references(
+    blocks: list[tuple[str, str]], references: list[str]
+) -> Iterator[tuple[str, str, str]]:
+    start = _reference_start(blocks)
+    in_references = False
+    for index, (source, text) in enumerate(blocks):
+        if index == start:
+            in_references = True
+            yield from _reference_blocks(references)
+            continue
+        if is_back_matter_heading(source):
+            in_references = False
+        if not in_references or PAGE_MARKER.fullmatch(source):
+            yield source, text, ""
+        elif not references:
+            yield source, source, "reference"
+    if start is None and references:
+        yield from _reference_blocks(references)
+
+
 def _main_blocks(
-    blocks: list[tuple[str, str]], paper: PaperPDF, title_index: int | None
+    blocks: list[tuple[str, str]], paper: PaperPDF
 ) -> Iterator[tuple[str, str, str]]:
     """Identify structural roles in the order of the translation."""
-    primary_seen = reference_section = False
+    primary_seen = False
     abstract = ""
-    for i, (source, text) in enumerate(blocks):
-        if i == title_index or _SOURCE_LINE.match(text):
+    for source, text, role in _place_references(blocks, paper.references):
+        if role:
+            yield source, text, role
             continue
         if PAGE_MARKER.fullmatch(source):
             yield source, f"[{source}]", "page"
-            continue
-        reference_heading = REFERENCES.fullmatch(source)
-        reference_section = reference_section or bool(reference_heading)
-        if reference_section:
-            if not paper.references:
-                role = "h1" if reference_heading else "reference"
-                yield source, "참고문헌" if reference_heading else source, role
             continue
         if ABSTRACT.fullmatch(source):
             abstract = (
@@ -518,7 +567,9 @@ def build_hwpx(
     translated_on: date,
 ) -> bytes:
     """Apply the academic template without rewriting the aligned input files."""
-    citations = [text for _, text in blocks if _SOURCE_LINE.match(text)]
+    citation_start = _citation_start(blocks)
+    citations = [text for _, text in blocks[citation_start:]]
+    blocks = blocks[:citation_start]
     info, title_index = _front_info(
         paper.bibliography, [source for source, _ in blocks], citations
     )
@@ -529,12 +580,10 @@ def build_hwpx(
     export = _Document(
         title, info, translated_on, annotations.runs(source_title, title)
     )
-    visible = list(_main_blocks(blocks, paper, title_index))
+    if title_index is not None:
+        blocks = blocks[:title_index] + blocks[title_index + 1 :]
+    visible = list(_main_blocks(blocks, paper))
     _body(export, paper, visible, tables, annotations)
-    if paper.references:
-        export.paragraph("참고문헌", "h1")
-        for reference in paper.references:
-            export.paragraph(reference, "reference")
     for citation in citations:
         export.paragraph(citation, "source")
     if info.url and all(info.url not in citation for citation in citations):

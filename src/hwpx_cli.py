@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING
 
 from hwpx.errors import HwpxError
 from pdfminer.pdfexceptions import PDFException, PSException
+from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 from src.core.alignment import PAGE_MARKER, find_misalignments, load_terms, read_blocks
 from src.core.hwpx_export import build_hwpx
@@ -148,6 +149,8 @@ def _export(args: argparse.Namespace) -> int:
         HwpxError,
         PDFException,
         PSException,
+        PdfminerException,
+        MalformedPDFException,
     ) as exc:
         logger.error("HWPX 저장 실패. %s", exc)  # noqa: TRY400
         return 1
@@ -169,7 +172,14 @@ def _tables(args: argparse.Namespace) -> int:
     except FileExistsError:
         logger.error("파일이 이미 있습니다. 다른 출력 경로를 지정하세요. %s", output)  # noqa: TRY400
         return 1
-    except (OSError, ValueError, PDFException, PSException) as exc:
+    except (
+        OSError,
+        ValueError,
+        PDFException,
+        PSException,
+        PdfminerException,
+        MalformedPDFException,
+    ) as exc:
         logger.error("PDF 표 추출 실패. %s", exc)  # noqa: TRY400
         return 1
     logger.info("표 %d개의 셀을 저장했습니다. %s", len(data), output)

@@ -15,26 +15,36 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _pdf(path: Path) -> None:
+def _pdf(
+    path: Path,
+    *,
+    second_page: str | None = None,
+    metadata_title: bool = True,
+    author: str = "Jane Example",
+) -> None:
     """Write a small text-layer PDF with one ruled table and a reference list."""
     lines = [
         (760, "Learning Again"),
-        (740, "Jane Example"),
+        (740, author),
         (720, "1 Example University"),
         (700, "Example Handbook"),
         (680, "DOI: 10.5555/example"),
         (660, "Pages: 452-452"),
         (640, "Copyright 2025 CC BY 4.0"),
+        (620, "References"),
         (610, "Introduction"),
         (590, "1. Learning Processes"),
         (570, "1.1 First steps"),
         (550, "1.1.1 An example"),
         (520, "Table 1. Learning plan"),
         (435, "Note. Source note."),
+        (422, "This note continues."),
         (400, "References"),
         (380, "Example, J. (2020). Learning to learn."),
         (365, "Example Press."),
         (345, "[2] Other, P. Work in progress."),
+        (315, "Appendix A. Questionnaire"),
+        (300, "Original appendix text."),
     ]
     stream = "\n".join(f"BT /F1 12 Tf 54 {y} Td ({_escape(s)}) Tj ET" for y, s in lines)
     stream += "\n54 450 300 54 re S\n204 450 m 204 504 l S\n54 477 m 354 477 l S\n"
@@ -45,16 +55,40 @@ def _pdf(path: Path) -> None:
         (214, 460, "Learn"),
     ]:
         stream += f"BT /F1 10 Tf {x} {y} Td ({s}) Tj ET\n"
+    streams = [stream]
+    if second_page is not None:
+        rest = "BT /F1 20 Tf 54 803 Td (This is not the title) Tj ET\n"
+        if second_page:
+            rest += f"BT /F1 12 Tf 54 752 Td ({_escape(second_page)}) Tj ET\n"
+        rest += "54 682 300 54 re S\n204 682 m 204 736 l S\n54 709 m 354 709 l S\n"
+        for x, y, text in [
+            (64, 719, "Step"),
+            (214, 719, "Action"),
+            (64, 692, "2"),
+            (214, 692, "Apply"),
+        ]:
+            rest += f"BT /F1 10 Tf {x} {y} Td ({text}) Tj ET\n"
+        streams.append(rest)
+    kids = " ".join(f"{index} 0 R" for index in range(5, 5 + len(streams) * 2, 2))
+    title = b"/Title (Learning Again) " if metadata_title else b""
     elements = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-        b"/Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        f"<< /Length {len(stream)} >>\nstream\n{stream}endstream".encode(),
-        b"<< /Title (Learning Again) /Author (Jane Example) "
-        b"/Publication (Example Handbook) /Affiliation (Example University) >>",
+        b"<< "
+        + title
+        + f"/Author ({_escape(author)}) ".encode()
+        + b"/Publication (Example Handbook) /Affiliation (Example University) >>",
     ]
+    for index, content in enumerate(streams):
+        elements += [
+            (
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                "/Resources << /Font << /F1 3 0 R >> >> "
+                f"/Contents {6 + index * 2} 0 R >>"
+            ).encode(),
+            f"<< /Length {len(content)} >>\nstream\n{content}endstream".encode(),
+        ]
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = [0]
     for index, obj in enumerate(elements, 1):
@@ -64,7 +98,7 @@ def _pdf(path: Path) -> None:
     pdf += f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode()
     for offset in offsets[1:]:
         pdf += f"{offset:010} 00000 n \n".encode()
-    pdf += f"trailer\n<< /Size {len(offsets)} /Root 1 0 R /Info 6 0 R >>\n".encode()
+    pdf += f"trailer\n<< /Size {len(offsets)} /Root 1 0 R /Info 4 0 R >>\n".encode()
     pdf += f"startxref\n{xref}\n%%EOF\n".encode()
     path.write_bytes(pdf)
 
@@ -123,7 +157,7 @@ def test_exports_formatted_translation_with_real_table(
     assert main(["hwpx-tables", str(pdf), "-o", str(tables)]) == 0
     extracted = json.loads(tables.read_text())
     assert extracted["1"]["rows"] == [["Step", "Action"], ["1", "Learn"]]
-    assert extracted["1"]["note"] == "Source note."
+    assert extracted["1"].pop("note") == "Source note. This note continues."
     extracted["1"]["rows"] = [["단계", "활동"], ["1", "학습"]]
     tables.write_text(json.dumps(extracted, ensure_ascii=False), encoding="utf-8")
     source.with_name("paper_terms.json").write_text(
@@ -191,6 +225,7 @@ def _assert_native_tables(section: ET.Element, styles: dict[str, ET.Element]) ->
     )
     minimum_ten_line_height = 13_500
     assert bibliography_box_height >= minimum_ten_line_height
+    assert _find(bibliography_box, "{*}pos").get("treatAsChar") == "0"
     assert table.get("repeatHeader") == "1"
     assert [_text(cell) for cell in table.findall(".//{*}tc")] == [
         "단계",
@@ -241,3 +276,125 @@ def test_export_refuses_to_replace_existing_output(
     output.write_bytes(b"existing")
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
     assert output.read_bytes() == b"existing"
+
+
+def test_reference_boundaries_preserve_toc_and_translated_appendix(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.451\nLearning Again\nContents\nReferences\np.452\nIntroduction\n"
+        "The study continued.\nReferences\nExample, J. (2020). Learning to learn.\n"
+        "Appendix A. Questionnaire\nOriginal appendix text.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.451\n다시 배우기\n차례\n참고문헌\np.452\n서론\n연구가 이어졌다.\n"
+        "참고문헌\n예시 번역\n부록 A. 설문지\n번역한 부록 내용.\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    text = _text(section)
+    assert text.index("연구가 이어졌다.") < text.index("Example, J. (2020).")
+    assert text.index("Example, J. (2020).") < text.index("번역한 부록 내용.")
+    assert "Original appendix text." not in text
+    assert "예시 번역" not in text
+
+
+def test_flat_content_and_table_source_are_not_document_headings_or_citations(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nAbstract\nResults: The results continued.\n"
+        "Keywords: Learning\nIntroduction\n1. Participants finished the survey.\n"
+        "Table 1. Learning plan\nSource: https://example.org/table\n"
+        "Source: https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.452\n다시 배우기\n초록\n결과: 연구가 이어졌다.\n키워드: 학습\n서론\n"
+        "1. 참여자가 설문을 마쳤다.\n표 1. 학습 계획\n출처: https://example.org/table\n"
+        "출처: https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    header, section = _parts(korean.with_suffix(".hwpx"))
+    style_names = {s.get("id"): s.get("name") for s in header.findall(".//{*}style")}
+    bodies = {
+        _text(p): style_names[p.get("styleIDRef")] for p in section.findall("{*}p")
+    }
+    assert bodies["결과: 연구가 이어졌다."] == "논문 초록·키워드"
+    assert bodies["1. 참여자가 설문을 마쳤다."] == "논문 본문"
+    assert bodies["주. https://example.org/table"] == "표 주"
+    bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
+    assert "https://example.org/table" not in _text(bibliography_box)
+    assert "https://example.org/paper" in _text(bibliography_box)
+
+
+def test_annotations_skip_a_term_inside_a_longer_korean_word(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nLearning students read.\nThey do learning.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.452\n다시 배우기\n학습자는 읽는다.\n학습을 한다.\n",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"learning","translation":"학습"}]', encoding="utf-8"
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert "학습자는 읽는다." in _text(section)
+    assert "학습(learning)을 한다." in _text(section)
+
+
+@pytest.mark.parametrize("continuation", ["Table 1 (continued).", ""])
+def test_extracts_consecutive_table_grids_and_keeps_the_cover_title(
+    inputs: tuple[Path, Path, Path], tmp_path: Path, continuation: str
+) -> None:
+    pdf, source, korean = inputs
+    _pdf(pdf, second_page=continuation, metadata_title=False)
+    tables = tmp_path / "tables.json"
+    assert main(["hwpx-tables", str(pdf), "-o", str(tables)]) == 0
+    entries = json.loads(tables.read_text())
+    assert entries["1"]["rows"] == [["Step", "Action"], ["1", "Learn"], ["2", "Apply"]]
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
+    assert "원제  Learning Again" in _text(bibliography_box)
+    assert "This is not the title" not in _text(bibliography_box)
+
+
+def test_cli_returns_a_readable_error_for_malformed_pdfs(
+    inputs: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pdf, source, korean = inputs
+    pdf.write_bytes(b"%PDF-1.4\n% no trailer")
+    assert main(["hwpx-tables", str(pdf)]) == 1
+    assert "PDF 표 추출 실패" in capsys.readouterr().out
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
+    assert "HWPX 저장 실패" in capsys.readouterr().out
+    assert not korean.with_suffix(".hwpx").exists()
+
+
+@pytest.mark.parametrize(
+    ("author", "label"),
+    [
+        ("Example, Jane", "Example, Jane(2025)"),
+        ("A. Example; B. Example", "A. Example 외(2025)"),
+    ],
+)
+def test_running_header_distinguishes_single_and_multiple_authors(
+    inputs: tuple[Path, Path, Path], author: str, label: str
+) -> None:
+    pdf, source, korean = inputs
+    _pdf(pdf, author=author)
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert _text(_find(section, ".//{*}header")).startswith(label)

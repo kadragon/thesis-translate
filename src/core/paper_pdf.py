@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import unicodedata
 from collections import Counter, defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
@@ -21,14 +21,20 @@ if TYPE_CHECKING:
 
 _MAX_CAPTION_GAP = 50
 _MAX_HEADING_LENGTH = 150
-_MIN_TITLE_WORDS = 3
+_MIN_TITLE_WORDS = 2
+_CONTINUATION_PAGE_FRACTION = 0.20
+_NOTE_LINE_ALIGNMENT = 8
+_NOTE_GAP_FRACTION = 0.6
 
 TABLE_CAPTION = re.compile(
     r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*|(?-i:[IVXLC]+))"
+    r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
-TABLE_NOTE = re.compile(r"^(?:note|nota|주)\s*[.:]\s*(.*)", re.IGNORECASE)
+TABLE_NOTE = re.compile(
+    r"^(?:note|nota|source|fuente|fonte|주|출처)\s*[.:]\s*(.*)", re.IGNORECASE
+)
 REFERENCES = re.compile(
     r"^(?:references|bibliography|referencias|bibliograf[ií]a|referências|참고\s*문헌)\s*[:.]?$",
     re.IGNORECASE,
@@ -36,9 +42,16 @@ REFERENCES = re.compile(
 ABSTRACT = re.compile(r"^(?:abstract|resumen|resumo|초록|요약)\s*[:.]?$", re.IGNORECASE)
 _MAIN_HEADING = re.compile(
     r"^(?:introduction|introducci[oó]n|conclusions?|conclusi[oó]n(?:es)?|"
-    r"methods?|results?|discussion|서론|결론|고찰|연구\s*방법|연구\s*결과)(?:[.:].*)?$",
+    r"methods?|results?|discussion|서론|결론|고찰|연구\s*방법|연구\s*결과)[.:]?$",
     re.IGNORECASE,
 )
+_BACK_MATTER = re.compile(
+    r"^(?:appendix|appendices|ap[eé]ndice|anexo|부록)(?:\s+\S.*|[:.]\s*.*)?$"
+    r"|^(?:about the authors?|author biographies|supplement(?:ary material)?|"
+    r"acknowledg(?:e)?ments?|conflicts? of interest|funding)[:.]?$",
+    re.IGNORECASE,
+)
+_HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
 _REFERENCE_START = re.compile(
     r"^\[\d+\]|^\d+\.\s|^.{1,150}?\((?:\d{4}[a-z]?|n\.d\.|s\.f\.)\)\."
@@ -140,7 +153,7 @@ def _cover_bibliography(pdf: pdfplumber.PDF) -> Bibliography:
     front_lines = [line["text"] for page in front for line in page.extract_text_lines()]
     title = info.get("title", "")
     if not title:
-        title_pages = front or [cover]
+        title_pages = front if chapter and front else [cover]
         title = max(
             (
                 line
@@ -205,20 +218,34 @@ def _cover_bibliography(pdf: pdfplumber.PDF) -> Bibliography:
     )
 
 
+def is_reference_heading(text: str) -> bool:
+    return REFERENCES.fullmatch(_HEADING_MARKUP.sub("", text)) is not None
+
+
+def is_back_matter_heading(text: str) -> bool:
+    return _BACK_MATTER.fullmatch(_HEADING_MARKUP.sub("", text)) is not None
+
+
 def heading_level(text: str, chapter: str, headings: dict[str, int]) -> int:
     """Keep explicit levels and recognize chapter-relative section numbering."""
     marked = re.match(r"^(#{1,3})\s+", text)
     if marked:
         return len(marked[1])
-    if _MAIN_HEADING.fullmatch(text):
+    detected = headings.get(text_key(text), 0)
+    main_title = re.split(r"[.:]", text, maxsplit=1)[0]
+    if (
+        _MAIN_HEADING.fullmatch(text)
+        or is_back_matter_heading(text)
+        or (detected and _MAIN_HEADING.fullmatch(main_title))
+    ):
         return 1
     numbered = _NUMBERED_HEADING.fullmatch(text)
-    if numbered:
+    if numbered and (detected or not text.endswith((".", "?", "!"))):
         parts = numbered[1].removesuffix(".").split(".")
         if len(parts) > 1 and parts[0] == chapter:
             parts = parts[1:]
         return min(len(parts), 3)
-    return headings.get(text_key(text), 0)
+    return detected
 
 
 def _bold_heading(line: dict[str, Any]) -> bool:
@@ -248,28 +275,82 @@ def _table_grid(table: Table, number: str, caption: str, note: str) -> PaperTabl
     return PaperTable(number, caption, rows, note, widths, tuple(spans))
 
 
-def _captioned_tables(page: Page, lines: list[dict[str, Any]]) -> Iterator[PaperTable]:
+def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
+    below = [line for line in lines if line["top"] >= bottom]
+    if not below or not (note := TABLE_NOTE.fullmatch(below[0]["text"])):
+        return ""
+    first, *rest = below
+    chunks = [note[1]]
+    last = first
+    line_height = first["bottom"] - first["top"]
+    for line in rest:
+        if (
+            is_reference_heading(line["text"])
+            or TABLE_CAPTION.fullmatch(line["text"])
+            or line["top"] - last["bottom"] > line_height * _NOTE_GAP_FRACTION
+            or abs(line["x0"] - first["x0"]) > _NOTE_LINE_ALIGNMENT
+            or _bold_heading(line)
+        ):
+            break
+        chunks.append(line["text"])
+        last = line
+    return " ".join(chunks)
+
+
+def _captioned_tables(
+    page: Page, lines: list[dict[str, Any]], previous: PaperTable | None
+) -> Iterator[PaperTable]:
     captions = [
         (line, m) for line in lines if (m := TABLE_CAPTION.fullmatch(line["text"]))
     ]
-    if not captions:
+    if not captions and previous is None:
         return
     previous_bottom = page.bbox[1]
-    for table in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
-        _, top, _, bottom = table.bbox
-        near = [
-            (line, match)
+    for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
+        _, top, _, bottom = grid.bbox
+        matches = [
+            match
             for line, match in captions
             if previous_bottom <= line["top"] < top
             and top - line["bottom"] <= _MAX_CAPTION_GAP
         ]
         previous_bottom = bottom
-        if not near:
-            continue
-        _, match = near[-1]
-        following = next((line for line in lines if line["top"] >= bottom), None)
-        note = TABLE_NOTE.match(following["text"]) if following else None
-        yield _table_grid(table, match[1], match[2] or "", note[1] if note else "")
+        if matches:
+            match = matches[-1]
+            yield _table_grid(
+                grid, match[1], match[2] or "", _table_note(lines, bottom)
+            )
+        elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
+            candidate = _table_grid(
+                grid, previous.number, previous.caption, _table_note(lines, bottom)
+            )
+            # A captionless table is a continuation only when its top row repeats
+            # the previous page's header. Other tables require their own caption.
+            if candidate.rows[0] == previous.rows[0]:
+                yield candidate
+
+
+def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
+    if len(original.rows[0]) != len(continuation.rows[0]):
+        msg = f"표 {original.number}의 이어지는 쪽에서 열 수가 바뀌었습니다."
+        raise ValueError(msg)
+    header_repeats = original.rows[0] == continuation.rows[0] and not any(
+        first == 0 and last > 0 for first, _, last, _ in continuation.spans
+    )
+    skip = int(header_repeats)
+    shift = len(original.rows) - skip
+    spans = tuple(
+        (first + shift, left, last + shift, right)
+        for first, left, last, right in continuation.spans
+        if first >= skip
+    )
+    notes = dict.fromkeys(note for note in (original.note, continuation.note) if note)
+    return replace(
+        original,
+        rows=original.rows + continuation.rows[skip:],
+        note=" ".join(notes),
+        spans=original.spans + spans,
+    )
 
 
 def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
@@ -360,10 +441,15 @@ def _reference_list(
         for line in lines
     ]
     start = next(
-        (pos for pos, text in reversed(flat) if REFERENCES.fullmatch(text)), None
+        (pos for pos, text in reversed(flat) if is_reference_heading(text)), None
     )
     if start is None:
         return []
+
+    end = next(
+        (pos for pos, text in flat if pos > start and is_back_matter_heading(text)),
+        None,
+    )
 
     furniture = {
         text_key(value)
@@ -385,8 +471,9 @@ def _reference_list(
             text
             for pos, text in blocks
             if pos > start
+            and (end is None or pos < end)
             and text_key(text) not in furniture
-            and not REFERENCES.fullmatch(text)
+            and not is_reference_heading(text)
         )
 
     tagged_entries = [_join_reference(text) for text in entries(tagged)]
@@ -401,12 +488,19 @@ def read_paper_pdf(path: Path) -> PaperPDF:
             raise ValueError(msg)
         paper = PaperPDF(_cover_bibliography(pdf))
         lines_by_page = [page.extract_text_lines() for page in pdf.pages]
+        previous = None
         for page, lines in zip(pdf.pages, lines_by_page, strict=True):
-            for table in _captioned_tables(page, lines):
-                if table.number in paper.tables:
-                    msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
-                    raise ValueError(msg)
-                paper.tables[table.number] = table
+            tables = list(_captioned_tables(page, lines, previous))
+            for table in tables:
+                prior = paper.tables.get(table.number)
+                if prior is not None:
+                    if previous is None or previous.number != table.number:
+                        msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
+                        raise ValueError(msg)
+                    paper.tables[table.number] = _extend_table(prior, table)
+                else:
+                    paper.tables[table.number] = table
+            previous = paper.tables[tables[-1].number] if tables else None
             for line in lines:
                 text = line["text"]
                 if (
