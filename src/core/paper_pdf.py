@@ -1,0 +1,531 @@
+"""Read academic metadata, headings, references and table grids from a text PDF."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections import Counter, defaultdict
+from dataclasses import dataclass, field, replace
+from itertools import pairwise
+from typing import TYPE_CHECKING, Any
+
+import pdfplumber
+from pdfplumber.utils import extract_text
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    from pdfplumber.page import Page
+    from pdfplumber.table import Table
+
+_MAX_CAPTION_GAP = 50
+_MAX_HEADING_LENGTH = 150
+_MIN_TITLE_WORDS = 2
+_CONTINUATION_PAGE_FRACTION = 0.20
+_NOTE_LINE_ALIGNMENT = 8
+_NOTE_GAP_FRACTION = 0.6
+
+TABLE_CAPTION = re.compile(
+    r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*|(?-i:[IVXLC]+))"
+    r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
+    r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
+    re.IGNORECASE,
+)
+TABLE_NOTE = re.compile(
+    r"^(?:note|nota|source|fuente|fonte|주|출처)\s*[.:]\s*(.*)", re.IGNORECASE
+)
+REFERENCES = re.compile(
+    r"^(?:references|bibliography|referencias|bibliograf[ií]a|referências|참고\s*문헌)\s*[:.]?$",
+    re.IGNORECASE,
+)
+ABSTRACT = re.compile(r"^(?:abstract|resumen|resumo|초록|요약)\s*[:.]?$", re.IGNORECASE)
+_MAIN_HEADING = re.compile(
+    r"^(?:introduction|introducci[oó]n|conclusions?|conclusi[oó]n(?:es)?|"
+    r"methods?|results?|discussion|서론|결론|고찰|연구\s*방법|연구\s*결과)[.:]?$",
+    re.IGNORECASE,
+)
+_BACK_MATTER = re.compile(
+    r"^(?:appendix|appendices|ap[eé]ndice|anexo|부록)"
+    r"(?:\s+(?-i:[A-Z0-9]{1,4}))?(?:[.:](?:\s+.{1,100})?)?$"
+    r"|^(?:about the authors?|author biographies|author note|"
+    r"supplement(?:ary material)?|"
+    r"acknowledg(?:e)?ments?|data availability(?: statement)?|conflicts? of interest|"
+    r"declaration of competing interest|funding)[:.]?$",
+    re.IGNORECASE,
+)
+_FIGURE_CAPTION = re.compile(
+    r"^(?:fig(?:ure)?\.?|figura|그림)\s+(?:\d+|(?-i:[IVXLC]+))\s*[.:]",
+    re.IGNORECASE,
+)
+_HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
+_NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
+_REFERENCE_START = re.compile(
+    r"^\[\d+\]|^\d+\.\s|^.{1,150}?\((?:\d{4}[a-z]?|n\.d\.|s\.f\.)\)\."
+)
+_DOI = re.compile(r"\b10\.\d{4,9}/[^\s<>\"'\u200b]+", re.IGNORECASE)
+_LICENSE = re.compile(
+    r"(?:\b(?:CC|Creative Commons)\s+(?:BY(?:[- ](?:NC|ND|SA))*|0)\s*\)?\s*"
+    r"(?:\d+\.\d+)?|creativecommons\.org/(?:licenses|publicdomain)/\S+)",
+    re.IGNORECASE,
+)
+_PAGES = re.compile(
+    r"\b(?:pages?|pp?\.|p[aá]ginas?)\s*:?\s*(\d+\s*[\u2013\u2014-]\s*\d+)",
+    re.IGNORECASE,
+)
+_YEAR = re.compile(r"\b(?:19|20)\d{2}\b")
+_AFFILIATION = re.compile(
+    r"^(?:\d+\s+)?(?:universit\w*|universidad|institut\w*|department|faculty|"
+    r"centro|school|college|laborator\w*|facultad)\b",
+    re.IGNORECASE,
+)
+
+
+def text_key(text: str) -> str:
+    """Ignore typography and spacing introduced during PDF extraction and cleanup."""
+    text = unicodedata.normalize("NFKC", text).casefold()
+    return "".join(char for char in text if char.isalnum())
+
+
+@dataclass(frozen=True)
+class Bibliography:
+    title: str
+    authors: str = ""
+    affiliation: str = ""
+    publication: str = ""
+    pages: str = ""
+    doi: str = ""
+    license: str = ""
+    url: str = ""
+    year: str = ""
+    chapter: str = ""
+
+
+@dataclass(frozen=True)
+class PaperTable:
+    number: str
+    caption: str
+    rows: list[list[str | None]]
+    note: str = ""
+    widths: tuple[float, ...] = ()
+    spans: tuple[tuple[int, int, int, int], ...] = ()
+
+
+@dataclass
+class PaperPDF:
+    bibliography: Bibliography
+    headings: dict[str, int] = field(default_factory=dict)
+    tables: dict[str, PaperTable] = field(default_factory=dict)
+    references: list[str] = field(default_factory=list)
+
+
+def _info(pdf: pdfplumber.PDF) -> dict[str, str]:
+    return {
+        key.casefold(): " ".join(value.split())
+        for key, value in pdf.metadata.items()
+        if isinstance(value, str) and value.strip()
+    }
+
+
+def _doi(text: str) -> str:
+    match = _DOI.search(text)
+    if not match:
+        return ""
+    doi = match[0].rstrip(".,;:")
+    return doi.removesuffix(")") if doi.count(")") > doi.count("(") else doi
+
+
+def _cover_bibliography(pdf: pdfplumber.PDF) -> Bibliography:
+    info = _info(pdf)
+    cover, *front = pdf.pages[:2]
+    first = cover.extract_text_lines()
+    chapter = next(
+        (
+            m[1]
+            for line in first
+            if (m := re.match(r"^Chapter\s+(\d+)\b", line["text"], re.IGNORECASE))
+        ),
+        "",
+    )
+    # Read both columns of a chapter cover in order. Front matter on a single
+    # page stays in its normal line order.
+    if chapter:
+        center = (cover.bbox[0] + cover.bbox[2]) / 2
+        cover_text = "\n".join(
+            cover.crop((left, cover.bbox[1], right, cover.bbox[3])).extract_text()
+            for left, right in ((cover.bbox[0], center), (center, cover.bbox[2]))
+        )
+    else:
+        cover_text = cover.extract_text()
+    front_lines = [line["text"] for page in front for line in page.extract_text_lines()]
+    title = info.get("title", "")
+    if not title:
+        title_pages = front if chapter and front else [cover]
+        title = max(
+            (
+                line
+                for line in title_pages[0].extract_text_lines()
+                if line["chars"] and len(line["text"].split()) >= _MIN_TITLE_WORDS
+            ),
+            key=lambda line: max(char["size"] for char in line["chars"]),
+            default={"text": ""},
+        )["text"]
+    publication = (
+        info.get("publication") or info.get("journal") or info.get("booktitle", "")
+    )
+    if not publication and chapter:
+        cover_lines = cover_text.splitlines()
+        publication = next(
+            (
+                cover_lines[i - 1]
+                for i, line in enumerate(cover_lines)
+                if i and re.match(r"^ISBN\s*:", line, re.IGNORECASE)
+            ),
+            "",
+        )
+    title_key = text_key(title)
+    front_page = front_lines if chapter else [line["text"] for line in first]
+    title_index = next(
+        (i for i, line in enumerate(front_page) if text_key(line) == title_key), -1
+    )
+    affiliations: list[str] = []
+    for line in front_page[title_index + 1 :]:
+        if ABSTRACT.match(line):
+            break
+        if _AFFILIATION.match(line):
+            affiliations.append(line)
+    front_text = f"{cover_text}\n" + "\n".join(front_lines[:40])
+    doi = _doi(info.get("doi", "")) or _doi(front_text)
+    license_match = _LICENSE.search(" ".join(front_text.split()))
+    license_text = (
+        info.get("license")
+        or info.get("rights")
+        or (license_match[0].replace(")", "").strip() if license_match else "")
+    )
+    pages = _PAGES.search(front_text)
+    copyright_year = re.search(
+        r"(?:©|copyright)\s*(?:\(c\)\s*)?((?:19|20)\d{2})", front_text, re.IGNORECASE
+    )
+    date = _YEAR.search(info.get("publicationdate", "") or info.get("year", ""))
+    url = info.get("url", "")
+    if doi and not url:
+        url = f"https://doi.org/{doi}"
+    return Bibliography(
+        title=title,
+        authors=info.get("author", ""),
+        affiliation=info.get("affiliation") or " / ".join(affiliations),
+        publication=publication,
+        pages=info.get("pages")
+        or (re.sub(r"\s*[\u2013\u2014-]\s*", "\u2013", pages[1]) if pages else ""),
+        doi=doi,
+        license=license_text,
+        url=url,
+        year=date[0] if date else (copyright_year[1] if copyright_year else ""),
+        chapter=chapter,
+    )
+
+
+def is_reference_heading(text: str) -> bool:
+    return REFERENCES.fullmatch(_HEADING_MARKUP.sub("", text)) is not None
+
+
+def is_back_matter_heading(text: str) -> bool:
+    return _BACK_MATTER.fullmatch(_HEADING_MARKUP.sub("", text)) is not None
+
+
+def follows_references(text: str) -> bool:
+    return bool(
+        is_back_matter_heading(text)
+        or TABLE_CAPTION.fullmatch(text)
+        or _FIGURE_CAPTION.match(text)
+    )
+
+
+def heading_level(text: str, chapter: str, headings: dict[str, int]) -> int:
+    """Keep explicit levels and recognize chapter-relative section numbering."""
+    marked = re.match(r"^(#{1,3})\s+", text)
+    if marked:
+        return len(marked[1])
+    detected = headings.get(text_key(text), 0)
+    main_title = re.split(r"[.:]", text, maxsplit=1)[0]
+    if (
+        _MAIN_HEADING.fullmatch(text)
+        or is_back_matter_heading(text)
+        or (detected and _MAIN_HEADING.fullmatch(main_title))
+    ):
+        return 1
+    numbered = _NUMBERED_HEADING.fullmatch(text)
+    if numbered and (detected or not text.endswith((".", "?", "!"))):
+        parts = numbered[1].removesuffix(".").split(".")
+        if len(parts) > 1 and parts[0] == chapter:
+            parts = parts[1:]
+        return min(len(parts), 3)
+    return detected
+
+
+def _bold_heading(line: dict[str, Any]) -> bool:
+    chars = [char for char in line["chars"] if char["text"].isalnum()]
+    return bool(chars) and all(
+        re.search(r"bold|black|demi", char["fontname"], re.IGNORECASE) for char in chars
+    )
+
+
+def _table_grid(table: Table, number: str, caption: str, note: str) -> PaperTable:
+    rows = [
+        [None if cell is None else " ".join(cell.split()) for cell in row]
+        for row in table.extract()
+    ]
+    xs = [col.bbox[0] for col in table.columns] + [table.bbox[2]]
+    ys = [row.bbox[1] for row in table.rows] + [table.bbox[3]]
+    spans = []
+    for row_index, row in enumerate(table.rows):
+        for col_index, box in enumerate(row.cells):
+            if box is None:
+                continue
+            end_col = min(range(len(xs)), key=lambda i: abs(xs[i] - box[2])) - 1
+            end_row = min(range(len(ys)), key=lambda i: abs(ys[i] - box[3])) - 1
+            if end_row > row_index or end_col > col_index:
+                spans.append((row_index, col_index, end_row, end_col))
+    widths = tuple(right - left for left, right in pairwise(xs))
+    return PaperTable(number, caption, rows, note, widths, tuple(spans))
+
+
+def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
+    below = [line for line in lines if line["top"] >= bottom]
+    if not below or not (note := TABLE_NOTE.fullmatch(below[0]["text"])):
+        return ""
+    first, *rest = below
+    chunks = [note[1]]
+    last = first
+    line_height = first["bottom"] - first["top"]
+    for line in rest:
+        if (
+            is_reference_heading(line["text"])
+            or TABLE_CAPTION.fullmatch(line["text"])
+            or line["top"] - last["bottom"] > line_height * _NOTE_GAP_FRACTION
+            or abs(line["x0"] - first["x0"]) > _NOTE_LINE_ALIGNMENT
+            or _bold_heading(line)
+        ):
+            break
+        chunks.append(line["text"])
+        last = line
+    return " ".join(chunks)
+
+
+def _captioned_tables(
+    page: Page, lines: list[dict[str, Any]], previous: PaperTable | None
+) -> Iterator[PaperTable]:
+    captions = [
+        (line, m) for line in lines if (m := TABLE_CAPTION.fullmatch(line["text"]))
+    ]
+    if not captions and previous is None:
+        return
+    previous_bottom = page.bbox[1]
+    for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
+        _, top, _, bottom = grid.bbox
+        matches = [
+            match
+            for line, match in captions
+            if previous_bottom <= line["top"] < top
+            and top - line["bottom"] <= _MAX_CAPTION_GAP
+        ]
+        previous_bottom = bottom
+        if matches:
+            match = matches[-1]
+            yield _table_grid(
+                grid, match[1], match[2] or "", _table_note(lines, bottom)
+            )
+        elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
+            candidate = _table_grid(
+                grid, previous.number, previous.caption, _table_note(lines, bottom)
+            )
+            # A captionless table is a continuation only when its top row repeats
+            # the previous page's header. Other tables require their own caption.
+            if candidate.rows[0] == previous.rows[0]:
+                yield candidate
+
+
+def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
+    if len(original.rows[0]) != len(continuation.rows[0]):
+        msg = f"표 {original.number}의 이어지는 쪽에서 열 수가 바뀌었습니다."
+        raise ValueError(msg)
+    header_repeats = original.rows[0] == continuation.rows[0] and not any(
+        first == 0 and last > 0 for first, _, last, _ in continuation.spans
+    )
+    skip = int(header_repeats)
+    shift = len(original.rows) - skip
+    spans = tuple(
+        (first + shift, left, last + shift, right)
+        for first, left, last, right in continuation.spans
+        if first >= skip
+    )
+    notes = dict.fromkeys(note for note in (original.note, continuation.note) if note)
+    return replace(
+        original,
+        rows=original.rows + continuation.rows[skip:],
+        note=" ".join(notes),
+        spans=original.spans + spans,
+    )
+
+
+def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    for node in tree:
+        yield node
+        yield from _nodes(node.get("children", []))
+
+
+def _tag_text(
+    node: dict[str, Any],
+    chars: dict[tuple[int, int], list[dict[str, Any]]],
+    page_by_id: dict[int, int],
+) -> str:
+    grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
+    for span in _nodes([node]):
+        page = span.get("page_number")
+        for mcid in span.get("mcids", []):
+            # Some producers declare the start page on a paragraph whose marked
+            # content continues on the next page. Use the actual page only when
+            # that content ID is unique in the PDF.
+            actual = page if (page, mcid) in chars else page_by_id.get(mcid)
+            if actual is not None:
+                grouped[actual].extend(chars[actual, mcid])
+    return "\n".join(extract_text(grouped[page]) for page in sorted(grouped)).strip()
+
+
+def _join_reference(text: str) -> str:
+    text = re.sub(r"(https?://\S*)\n(?=\S)", r"\1", text)
+    return " ".join(text.split())
+
+
+def _flat_references(lines: Iterator[str]) -> list[str]:
+    entries: list[list[str]] = []
+    for line in lines:
+        if not entries or _REFERENCE_START.match(line):
+            entries.append([line])
+        else:
+            entries[-1].append(line)
+    return [_join_reference("\n".join(entry)) for entry in entries]
+
+
+def _tagged_content(
+    pdf: pdfplumber.PDF, headings: dict[str, int]
+) -> list[tuple[tuple[int, float], str]]:
+    tree = pdf.structure_tree
+    if not tree:
+        return []
+    chars: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
+    for page in pdf.pages:
+        for char in page.chars:
+            if (mcid := char.get("mcid")) is not None:
+                chars[page.page_number, mcid].append(char)
+    counts = Counter(mcid for _, mcid in chars)
+    page_by_id = {mcid: num for num, mcid in chars if counts[mcid] == 1}
+
+    paragraphs = []
+    for node in _nodes(tree):
+        kind = node["type"]
+        if kind not in {"P", "H1", "H2", "H3"}:
+            continue
+        text = _tag_text(node, chars, page_by_id)
+        if not text:
+            continue
+        if kind != "P":
+            headings[text_key(text)] = int(kind[1])
+        elif num := node.get("page_number"):
+            positions = [
+                char["top"]
+                for mcid in node.get("mcids", [])
+                for char in chars.get((num, mcid), [])
+            ]
+            if positions:
+                paragraphs.append(((num, min(positions)), text))
+    return paragraphs
+
+
+def _reference_list(
+    pdf: pdfplumber.PDF,
+    lines_by_page: list[list[dict[str, Any]]],
+    metadata: Bibliography,
+    tagged: list[tuple[tuple[int, float], str]],
+) -> list[str]:
+    # Use the last References heading so a table-of-contents entry does not
+    # start the bibliography at the beginning of the article.
+    flat = [
+        ((number, line["top"]), line["text"])
+        for number, lines in enumerate(lines_by_page, 1)
+        for line in lines
+    ]
+    start = next(
+        (pos for pos, text in reversed(flat) if is_reference_heading(text)), None
+    )
+    if start is None:
+        return []
+
+    end = next(
+        (pos for pos, text in flat if pos > start and follows_references(text)),
+        None,
+    )
+
+    furniture = {
+        text_key(value)
+        for value in (metadata.authors, metadata.publication, metadata.url)
+        if value
+    }
+    edge_text = Counter(
+        text_key(line["text"])
+        for page, lines in zip(pdf.pages, lines_by_page, strict=True)
+        for line in lines
+        if line["top"] < 0.06 * page.height or line["bottom"] > 0.92 * page.height
+    )
+    furniture.update(
+        key for key, count in edge_text.items() if count > 1 or key.isdecimal()
+    )
+
+    def entries(blocks: list[tuple[tuple[int, float], str]]) -> Iterator[str]:
+        return (
+            text
+            for pos, text in blocks
+            if pos > start
+            and (end is None or pos < end)
+            and text_key(text) not in furniture
+            and not is_reference_heading(text)
+        )
+
+    tagged_entries = [_join_reference(text) for text in entries(tagged)]
+    return tagged_entries or _flat_references(entries(flat))
+
+
+def read_paper_pdf(path: Path) -> PaperPDF:
+    """Read the PDF once, without invoking an external process or network lookup."""
+    with pdfplumber.open(path) as pdf:
+        if not pdf.pages:
+            msg = "PDF에 페이지가 없습니다."
+            raise ValueError(msg)
+        paper = PaperPDF(_cover_bibliography(pdf))
+        lines_by_page = [page.extract_text_lines() for page in pdf.pages]
+        previous = None
+        for page, lines in zip(pdf.pages, lines_by_page, strict=True):
+            tables = list(_captioned_tables(page, lines, previous))
+            for table in tables:
+                prior = paper.tables.get(table.number)
+                if prior is not None:
+                    if previous is None or previous.number != table.number:
+                        msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
+                        raise ValueError(msg)
+                    paper.tables[table.number] = _extend_table(prior, table)
+                else:
+                    paper.tables[table.number] = table
+            previous = paper.tables[tables[-1].number] if tables else None
+            for line in lines:
+                text = line["text"]
+                if (
+                    len(text) <= _MAX_HEADING_LENGTH
+                    and not TABLE_CAPTION.match(text)
+                    and _bold_heading(line)
+                ):
+                    paper.headings[text_key(text)] = 2
+        tagged = _tagged_content(pdf, paper.headings)
+        paper.references = _reference_list(
+            pdf, lines_by_page, paper.bibliography, tagged
+        )
+        return paper

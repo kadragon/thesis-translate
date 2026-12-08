@@ -1,0 +1,448 @@
+"""Exercise native HWPX export through the public CLI."""
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+from xml.etree import ElementTree as ET
+from zipfile import ZipFile
+
+import pytest
+
+from src.main import main
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _pdf(
+    path: Path,
+    *,
+    second_page: str | None = None,
+    metadata_title: bool = True,
+    author: str = "Jane Example",
+) -> None:
+    lines = [
+        (760, "Learning Again"),
+        (740, author),
+        (720, "1 Example University"),
+        (700, "Example Handbook"),
+        (680, "DOI: 10.5555/example"),
+        (660, "Pages: 452-452"),
+        (640, "Copyright 2025 CC BY 4.0"),
+        (620, "References"),
+        (610, "Introduction"),
+        (590, "1. Learning Processes"),
+        (570, "1.1 First steps"),
+        (550, "1.1.1 An example"),
+        (520, "Table 1. Learning plan"),
+        (435, "Note. Source note."),
+        (422, "This note continues."),
+        (400, "References"),
+        (380, "Example, J. (2020). Learning to learn."),
+        (365, "Example Press."),
+        (345, "[2] Other, P. Work in progress."),
+        (315, "Appendix A. Questionnaire"),
+        (300, "Original appendix text."),
+    ]
+    stream = "\n".join(f"BT /F1 12 Tf 54 {y} Td ({_escape(s)}) Tj ET" for y, s in lines)
+    stream += "\n54 450 300 54 re S\n204 450 m 204 504 l S\n54 477 m 354 477 l S\n"
+    for x, y, s in [
+        (64, 487, "Step"),
+        (214, 487, "Action"),
+        (64, 460, "1"),
+        (214, 460, "Learn"),
+    ]:
+        stream += f"BT /F1 10 Tf {x} {y} Td ({s}) Tj ET\n"
+    streams = [stream]
+    if second_page is not None:
+        rest = "BT /F1 20 Tf 54 803 Td (This is not the title) Tj ET\n"
+        if second_page:
+            rest += f"BT /F1 12 Tf 54 752 Td ({_escape(second_page)}) Tj ET\n"
+        rest += "54 682 300 54 re S\n204 682 m 204 736 l S\n54 709 m 354 709 l S\n"
+        for x, y, text in [
+            (64, 719, "Step"),
+            (214, 719, "Action"),
+            (64, 692, "2"),
+            (214, 692, "Apply"),
+        ]:
+            rest += f"BT /F1 10 Tf {x} {y} Td ({text}) Tj ET\n"
+        streams.append(rest)
+    kids = " ".join(f"{index} 0 R" for index in range(5, 5 + len(streams) * 2, 2))
+    title = b"/Title (Learning Again) " if metadata_title else b""
+    elements = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< "
+        + title
+        + f"/Author ({_escape(author)}) ".encode()
+        + b"/Publication (Example Handbook) /Affiliation (Example University) >>",
+    ]
+    for index, content in enumerate(streams):
+        elements += [
+            (
+                "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+                "/Resources << /Font << /F1 3 0 R >> >> "
+                f"/Contents {6 + index * 2} 0 R >>"
+            ).encode(),
+            f"<< /Length {len(content)} >>\nstream\n{content}endstream".encode(),
+        ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = [0]
+    for index, obj in enumerate(elements, 1):
+        offsets.append(len(pdf))
+        pdf += f"{index} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(offsets)}\n0000000000 65535 f \n".encode()
+    for offset in offsets[1:]:
+        pdf += f"{offset:010} 00000 n \n".encode()
+    pdf += f"trailer\n<< /Size {len(offsets)} /Root 1 0 R /Info 4 0 R >>\n".encode()
+    pdf += f"startxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(pdf)
+
+
+def _escape(s: str) -> str:
+    return s.replace("\\", "\\\\").replace("(", r"\(").replace(")", r"\)")
+
+
+@pytest.fixture
+def inputs(tmp_path: Path) -> tuple[Path, Path, Path]:
+    pdf = tmp_path / "paper.pdf"
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    _pdf(pdf)
+    source.write_text(
+        "p.452\nLearning Again\nIntroduction\n1. Learning Processes\n"
+        "1.1 First steps\n1.1.1 An example\nUnlearning precedes learning.\n"
+        "Unlearning is ongoing.\nTable 1. Learning plan\nNote. Source note.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "  p.452\n\n  다시 배우기\n서론\n1. 학습 과정\n1.1 첫 단계\n"
+        "1.1.1 사례\n언러닝 (unlearning)이 학습에 앞선다.\n언러닝은 계속된다.\n"
+        "표 1: 학습 계획\n주. 표의 출처.\n",
+        encoding="utf-8",
+    )
+    return pdf, source, korean
+
+
+def _parts(path: Path) -> tuple[ET.Element, ET.Element]:
+    with ZipFile(path) as document:
+        assert document.namelist()[0] == "mimetype"
+        assert document.getinfo("mimetype").compress_type == 0
+        return (
+            ET.fromstring(document.read("Contents/header.xml")),
+            ET.fromstring(document.read("Contents/section0.xml")),
+        )
+
+
+def _find(element: ET.Element, expression: str) -> ET.Element:
+    result = element.find(expression)
+    assert result is not None, expression
+    return result
+
+
+def _text(element: ET.Element) -> str:
+    return "".join(n.text or "" for n in element.findall(".//{*}t"))
+
+
+def test_exports_formatted_translation_with_real_table(
+    inputs: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    pdf, source, korean = inputs
+    original_translation = korean.read_bytes()
+    tables = tmp_path / "translated.json"
+    assert main(["hwpx-tables", str(pdf), "-o", str(tables)]) == 0
+    extracted = json.loads(tables.read_text())
+    assert extracted["1"]["rows"] == [["Step", "Action"], ["1", "Learn"]]
+    assert extracted["1"].pop("note") == "Source note. This note continues."
+    extracted["1"]["rows"] = [["단계", "활동"], ["1", "학습"]]
+    tables.write_text(json.dumps(extracted, ensure_ascii=False), encoding="utf-8")
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"unlearning","translation":"언러닝"}]', encoding="utf-8"
+    )
+    assert (
+        main(["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)]) == 0
+    )
+    assert korean.read_bytes() == original_translation
+    header, section = _parts(korean.with_suffix(".hwpx"))
+    paras = {_text(p): p for p in section.findall("{*}p")}
+    styles = {p.attrib["id"]: p for p in header.findall(".//{*}paraPr")}
+    chars = {p.attrib["id"]: p for p in header.findall(".//{*}charPr")}
+    for level, heading in enumerate(("1. 학습 과정", "1.1 첫 단계", "1.1.1 사례")):
+        paragraph_style = styles[paras[heading].attrib["paraPrIDRef"]]
+        node = paragraph_style.find("{*}heading")
+        assert node is not None
+        assert (node.get("type"), node.get("level")) == ("OUTLINE", str(level))
+    marker = paras["[p.452]"].find("{*}run")
+    assert marker is not None
+    marker_style = chars[marker.attrib["charPrIDRef"]]
+    assert marker_style.attrib["height"] == "900"
+    assert marker_style.attrib["textColor"] != "#000000"
+    term = paras["언러닝(unlearning)이 학습에 앞선다."]
+    assert [_text(run) for run in term.findall("{*}run")] == [
+        "언러닝",
+        "(unlearning)",
+        "이 학습에 앞선다.",
+    ]
+    body_style = styles[term.attrib["paraPrIDRef"]]
+    assert float(_find(body_style, ".//{*}intent").attrib["value"]) > 0
+    assert _find(body_style, ".//{*}lineSpacing").attrib["value"] == "200"
+    assert "(unlearning)" not in _text(paras["언러닝은 계속된다."])
+    reference = paras["Example, J. (2020). Learning to learn. Example Press."]
+    assert (
+        float(
+            _find(styles[reference.attrib["paraPrIDRef"]], ".//{*}intent").attrib[
+                "value"
+            ]
+        )
+        < 0
+    )
+    assert "[2] Other, P. Work in progress." in paras
+    text = _text(section)
+    for value in (
+        "Jane Example",
+        "Example University",
+        "Example Handbook",
+        "452",
+        "CC BY 4.0",
+        "https://doi.org/10.5555/example",
+        "AI 번역 후 검토",
+    ):
+        assert value in text
+    assert section.find(".//{*}footer//{*}autoNum[@numType='PAGE']") is not None
+    assert "Example(2025)" in _text(_find(section, ".//{*}header"))
+    _assert_native_tables(section, styles)
+
+
+def _assert_native_tables(section: ET.Element, styles: dict[str, ET.Element]) -> None:
+    native_tables = section.findall(".//{*}tbl")
+    bibliography_box, table = native_tables
+    bibliography_box_height = int(
+        _find(bibliography_box, ".//{*}cellSz").attrib["height"]
+    )
+    minimum_ten_line_height = 13_500
+    assert bibliography_box_height >= minimum_ten_line_height
+    assert _find(bibliography_box, "{*}pos").get("treatAsChar") == "0"
+    assert table.get("repeatHeader") == "1"
+    assert [_text(cell) for cell in table.findall(".//{*}tc")] == [
+        "단계",
+        "활동",
+        "1",
+        "학습",
+    ]
+    assert section.find(".//{*}pic") is None
+    body = section.findall("{*}p")
+    anchor = next(
+        i
+        for i, p in enumerate(body)
+        if p.find(".//{*}tbl[@repeatHeader='1']") is not None
+    )
+    caption = body[anchor - 1]
+    assert _text(caption) == "표 1. 학습 계획"
+    caption_style = styles[caption.attrib["paraPrIDRef"]]
+    assert _find(caption_style, "{*}breakSetting").get("keepWithNext") == "1"
+    assert _text(body[anchor + 1]) == "주. 표의 출처."
+
+
+def test_export_rejects_misalignment_before_creating_a_file(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    korean.write_text("p.453\n번역\n", encoding="utf-8")
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
+    assert not korean.with_suffix(".hwpx").exists()
+
+
+def test_export_rejects_changed_cell_grid(
+    inputs: tuple[Path, Path, Path], tmp_path: Path
+) -> None:
+    pdf, source, korean = inputs
+    tables = tmp_path / "wrong.json"
+    tables.write_text('{"1":{"rows":[["one cell"]]}}', encoding="utf-8")
+    assert (
+        main(["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)]) == 1
+    )
+    assert not korean.with_suffix(".hwpx").exists()
+
+
+def test_export_refuses_to_replace_existing_output(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    output = korean.with_suffix(".hwpx")
+    output.write_bytes(b"existing")
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
+    assert output.read_bytes() == b"existing"
+
+
+def test_reference_boundaries_preserve_toc_and_translated_appendix(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.451\nLearning Again\nContents\nReferences\np.452\nIntroduction\n"
+        "The study continued.\nReferences\nExample, J. (2020). Learning to learn.\n"
+        "Appendix A. Questionnaire\nOriginal appendix text.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.451\n다시 배우기\n차례\n참고문헌\np.452\n서론\n연구가 이어졌다.\n"
+        "참고문헌\n예시 번역\n부록 A. 설문지\n번역한 부록 내용.\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    text = _text(section)
+    assert text.index("연구가 이어졌다.") < text.index("Example, J. (2020).")
+    assert text.index("Example, J. (2020).") < text.index("번역한 부록 내용.")
+    assert "Original appendix text." not in text
+    assert "예시 번역" not in text
+
+
+def test_flat_content_and_table_source_are_not_document_headings_or_citations(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nAbstract\nResults: The results continued.\n"
+        "Keywords: Learning\nIntroduction\n1. Participants finished the survey.\n"
+        "Appendix B lists the questionnaire.\n"
+        "Table 1. Learning plan\nSource: https://example.org/table\n"
+        "Source: https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.452\n다시 배우기\n초록\n결과: 연구가 이어졌다.\n키워드: 학습\n서론\n"
+        "1. 참여자가 설문을 마쳤다.\n부록 B에 설문지를 실었다.\n"
+        "표 1. 학습 계획\n출처: https://example.org/table\n"
+        "출처: https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    header, section = _parts(korean.with_suffix(".hwpx"))
+    style_names = {s.get("id"): s.get("name") for s in header.findall(".//{*}style")}
+    bodies = {
+        _text(p): style_names[p.get("styleIDRef")] for p in section.findall("{*}p")
+    }
+    assert bodies["결과: 연구가 이어졌다."] == "논문 초록·키워드"
+    assert bodies["1. 참여자가 설문을 마쳤다."] == "논문 본문"
+    assert bodies["부록 B에 설문지를 실었다."] == "논문 본문"
+    assert bodies["주. https://example.org/table"] == "표 주"
+    bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
+    assert "https://example.org/table" not in _text(bibliography_box)
+    assert "https://example.org/paper" in _text(bibliography_box)
+
+
+def test_annotations_skip_a_term_inside_a_longer_korean_word(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nLearning students read.\nThey do learning.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.452\n다시 배우기\n학습자는 읽는다.\n학습을 한다.\n",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"learning","translation":"학습"}]', encoding="utf-8"
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert "학습자는 읽는다." in _text(section)
+    assert "학습(learning)을 한다." in _text(section)
+
+
+@pytest.mark.parametrize("continuation", ["Table 1 (continued).", ""])
+def test_extracts_consecutive_table_grids_and_keeps_the_cover_title(
+    inputs: tuple[Path, Path, Path], tmp_path: Path, continuation: str
+) -> None:
+    pdf, source, korean = inputs
+    _pdf(pdf, second_page=continuation, metadata_title=False)
+    tables = tmp_path / "tables.json"
+    assert main(["hwpx-tables", str(pdf), "-o", str(tables)]) == 0
+    entries = json.loads(tables.read_text())
+    assert entries["1"]["rows"] == [["Step", "Action"], ["1", "Learn"], ["2", "Apply"]]
+    if continuation:
+        for path, caption in ((source, continuation), (korean, "표 1 (계속).")):
+            text = path.read_text(encoding="utf-8")
+            path.write_text(f"{text}p.453\n{caption}\n", encoding="utf-8")
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    (merged_table,) = section.findall(".//{*}tbl[@repeatHeader='1']")
+    assert merged_table.get("rowCnt") == "3"
+    bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
+    assert "원제  Learning Again" in _text(bibliography_box)
+    assert "This is not the title" not in _text(bibliography_box)
+
+
+def test_cli_returns_a_readable_error_for_malformed_pdfs(
+    inputs: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pdf, source, korean = inputs
+    pdf.write_bytes(b"%PDF-1.4\n% no trailer")
+    assert main(["hwpx-tables", str(pdf)]) == 1
+    assert "PDF 표 추출 실패" in capsys.readouterr().out
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
+    assert "HWPX 저장 실패" in capsys.readouterr().out
+    assert not korean.with_suffix(".hwpx").exists()
+
+
+@pytest.mark.parametrize(
+    ("author", "label"),
+    [
+        ("Example, Jane", "Example, Jane(2025)"),
+        ("A. Example; B. Example", "A. Example 외(2025)"),
+    ],
+)
+def test_running_header_distinguishes_single_and_multiple_authors(
+    inputs: tuple[Path, Path, Path], author: str, label: str
+) -> None:
+    pdf, source, korean = inputs
+    _pdf(pdf, author=author)
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert _text(_find(section, ".//{*}header")).startswith(label)
+
+
+def test_keeps_paper_citation_after_the_last_table_note(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        source.read_text(encoding="utf-8") + "© 2025 https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        korean.read_text(encoding="utf-8") + "출처: https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
+    assert "https://example.org/paper" in _text(bibliography_box)
+    assert _text(list(section)[-1]) == "출처: https://example.org/paper"
+
+
+def test_keeps_original_references_before_translated_table_and_figure_captions(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nReferences\nExample, J. (2020). Learning to learn.\n"
+        "Table 1. Learning plan\nNote. Source note.\nFigure 1. Learning model\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.452\n다시 배우기\n참고문헌\n예시 번역\n표 1. 학습 계획\n주. 주석.\n"
+        "그림 1. 학습 모델\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    full = _text(section)
+    assert full.index("[2] Other, P. Work in progress.") < full.index("표 1. 학습 계획")
+    assert full.index("표 1. 학습 계획") < full.index("그림 1. 학습 모델")

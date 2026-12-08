@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Literal, TypedDict
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-_PAGE_MARKER = re.compile(r"^p\.\d+$")
+PAGE_MARKER = re.compile(r"^p\.\d+$")
 _PREAMBLE = "(before first page marker)"
 _HANGUL = re.compile(r"[\uac00-\ud7a3]")
 # Korean runs ~0.5-0.6x the English character count; far below hints at omission.
@@ -36,7 +36,7 @@ def read_blocks(path: str) -> list[str]:
 def _segments(blocks: list[str]) -> list[tuple[str, int]]:
     segments: list[tuple[str, int]] = [(_PREAMBLE, 0)]
     for block in blocks:
-        if _PAGE_MARKER.match(block):
+        if PAGE_MARKER.match(block):
             segments.append((block, 0))
         else:
             label, count = segments[-1]
@@ -71,7 +71,7 @@ def _labeled(blocks: list[str]) -> Iterator[tuple[str, int, str]]:
     """Yield ``(page label, paragraph number, block)`` for non-marker blocks."""
     label, index = _PREAMBLE, 0
     for block in blocks:
-        if _PAGE_MARKER.match(block):
+        if PAGE_MARKER.match(block):
             label, index = block, 0
             continue
         index += 1
@@ -84,7 +84,7 @@ def _labeled_pairs(
     """Yield ``(label, number, source, translation)``; assumes aligned lists."""
     for (label, index, src), dst in zip(
         _labeled(source),
-        (block for block in translation if not _PAGE_MARKER.match(block)),
+        (block for block in translation if not PAGE_MARKER.match(block)),
         strict=False,
     ):
         yield label, index, src, dst
@@ -264,6 +264,6 @@ def find_term_violations(
 def interleave(source: list[str], translation: list[str]) -> list[list[str]]:
     """Group aligned blocks: ``[marker]`` for page markers, else ``[src, dst]``."""
     return [
-        [src] if _PAGE_MARKER.match(src) else [src, dst]
+        [src] if PAGE_MARKER.match(src) else [src, dst]
         for src, dst in zip(source, translation, strict=True)
     ]

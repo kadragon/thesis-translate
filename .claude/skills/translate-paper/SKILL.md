@@ -13,6 +13,7 @@ without `.pdf`):
 - `<stem>_ko.txt` — the translation, the deliverable (step 4–8)
 - `<stem>_review.md` — accuracy review log (step 6)
 - `<stem>_dual.txt` — optional source/translation side-by-side (step 8)
+- `<stem>_ko.hwpx` — optional editable Korean document (step 8)
 
 Block files: one block per line, indented two spaces, blank line between blocks,
 and a `p.N` marker line **before** each page's content.
@@ -183,6 +184,32 @@ uv run thesis-translate dual "<stem>_en.txt" "<stem>_ko.txt"   # if asked
 
 `dual` writes `<stem>_dual.txt` (each source block followed by its translation);
 make it when the user wants a side-by-side reading copy.
+
+### Editable HWPX, when requested
+
+Keep each table caption in the aligned text and keep its note as a separate block
+when it is present. Leave cell text out of the aligned prose. For a heading whose
+level cannot be read from the PDF, prefix it with `#`, `##`, or `###` in both files.
+
+```bash
+uv run thesis-translate hwpx-tables "<paper.pdf>" -o "<stem>_tables.json"
+```
+
+Copy the JSON to `<stem>_tables_ko.json` and translate the cell strings and notes
+yourself with the same terms as the body. Preserve table IDs, dimensions, merged
+cell placeholders (`null`), and numbers. Compare the extracted rows with the PDF.
+For a captioned table whose borders were not detected, add its rectangular grid
+under the table number in the JSON. Use empty strings in genuinely empty cells.
+Check the translated cells against the source as part of the accuracy review.
+
+```bash
+uv run thesis-translate hwpx "<paper.pdf>" "<stem>_en.txt" "<stem>_ko.txt" \
+  --tables "<stem>_tables_ko.json"
+```
+
+The exporter reads the paper's glossary and original references. Include the HWPX
+path in the delivery report. Report any table cells that remain in the source
+language.
 
 Report to the user in a few lines: output path, page range, what was removed in
 step 2, glossary and term-table use, verify warnings left on purpose (with

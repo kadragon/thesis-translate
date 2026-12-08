@@ -28,6 +28,7 @@ from src.core.pdf_extractor import (
     split_pages,
     write_blocks,
 )
+from src.hwpx_cli import add_commands
 from src.utils.output_formatter import OutputFormatter
 from src.utils.rich_logging import configure_logging
 
@@ -269,6 +270,7 @@ def _parser() -> argparse.ArgumentParser:
     fmt = sub.add_parser("format", help="번역 파일 들여쓰기 정리")
     fmt.add_argument("file")
     fmt.set_defaults(handler=_format)
+    add_commands(sub)
     return parser
 
 
