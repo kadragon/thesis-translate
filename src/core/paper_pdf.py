@@ -46,9 +46,16 @@ _MAIN_HEADING = re.compile(
     re.IGNORECASE,
 )
 _BACK_MATTER = re.compile(
-    r"^(?:appendix|appendices|ap[eé]ndice|anexo|부록)(?:\s+\S.*|[:.]\s*.*)?$"
-    r"|^(?:about the authors?|author biographies|supplement(?:ary material)?|"
-    r"acknowledg(?:e)?ments?|conflicts? of interest|funding)[:.]?$",
+    r"^(?:appendix|appendices|ap[eé]ndice|anexo|부록)"
+    r"(?:\s+(?-i:[A-Z0-9]{1,4}))?(?:[.:](?:\s+.{1,100})?)?$"
+    r"|^(?:about the authors?|author biographies|author note|"
+    r"supplement(?:ary material)?|"
+    r"acknowledg(?:e)?ments?|data availability(?: statement)?|conflicts? of interest|"
+    r"declaration of competing interest|funding)[:.]?$",
+    re.IGNORECASE,
+)
+_FIGURE_CAPTION = re.compile(
+    r"^(?:fig(?:ure)?\.?|figura|그림)\s+(?:\d+|(?-i:[IVXLC]+))\s*[.:]",
     re.IGNORECASE,
 )
 _HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
@@ -224,6 +231,14 @@ def is_reference_heading(text: str) -> bool:
 
 def is_back_matter_heading(text: str) -> bool:
     return _BACK_MATTER.fullmatch(_HEADING_MARKUP.sub("", text)) is not None
+
+
+def follows_references(text: str) -> bool:
+    return bool(
+        is_back_matter_heading(text)
+        or TABLE_CAPTION.fullmatch(text)
+        or _FIGURE_CAPTION.match(text)
+    )
 
 
 def heading_level(text: str, chapter: str, headings: dict[str, int]) -> int:
@@ -447,7 +462,7 @@ def _reference_list(
         return []
 
     end = next(
-        (pos for pos, text in flat if pos > start and is_back_matter_heading(text)),
+        (pos for pos, text in flat if pos > start and follows_references(text)),
         None,
     )
 

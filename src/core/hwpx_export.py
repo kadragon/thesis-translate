@@ -17,8 +17,8 @@ from src.core.paper_pdf import (
     TABLE_NOTE,
     Bibliography,
     PaperTable,
+    follows_references,
     heading_level,
-    is_back_matter_heading,
     is_reference_heading,
     text_key,
 )
@@ -449,10 +449,10 @@ def _citation_start(blocks: list[tuple[str, str]]) -> int:
     start = len(blocks)
     while start and _SOURCE_LINE.match(blocks[start - 1][1]):
         start -= 1
-    if start:
+    if 0 < start < len(blocks) and TABLE_NOTE.fullmatch(blocks[start][0]):
         before = blocks[start - 1][0]
         if TABLE_CAPTION.fullmatch(before) or TABLE_NOTE.fullmatch(before):
-            return min(start + 1, len(blocks))
+            return start + 1
     return start
 
 
@@ -479,7 +479,7 @@ def _place_references(
             in_references = True
             yield from _reference_blocks(references)
             continue
-        if is_back_matter_heading(source):
+        if follows_references(source):
             in_references = False
         if not in_references or PAGE_MARKER.fullmatch(source):
             yield source, text, ""
@@ -492,7 +492,6 @@ def _place_references(
 def _main_blocks(
     blocks: list[tuple[str, str]], paper: PaperPDF
 ) -> Iterator[tuple[str, str, str]]:
-    """Identify structural roles in the order of the translation."""
     primary_seen = False
     abstract = ""
     for source, text, role in _place_references(blocks, paper.references):
@@ -540,6 +539,8 @@ def _body(
             continue
         caption = TABLE_CAPTION.fullmatch(source)
         if caption and role in {"body", "front"}:
+            if caption[1] in emitted:
+                continue
             next_block = blocks[i + 1][:2] if i + 1 < len(blocks) else ("", "")
             table, original, skip_note = _table_at(
                 caption[1], text, next_block, paper, translations

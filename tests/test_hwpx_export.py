@@ -22,7 +22,6 @@ def _pdf(
     metadata_title: bool = True,
     author: str = "Jane Example",
 ) -> None:
-    """Write a small text-layer PDF with one ruled table and a reference list."""
     lines = [
         (760, "Learning Again"),
         (740, author),
@@ -309,13 +308,15 @@ def test_flat_content_and_table_source_are_not_document_headings_or_citations(
     source.write_text(
         "p.452\nLearning Again\nAbstract\nResults: The results continued.\n"
         "Keywords: Learning\nIntroduction\n1. Participants finished the survey.\n"
+        "Appendix B lists the questionnaire.\n"
         "Table 1. Learning plan\nSource: https://example.org/table\n"
         "Source: https://example.org/paper\n",
         encoding="utf-8",
     )
     korean.write_text(
         "p.452\n다시 배우기\n초록\n결과: 연구가 이어졌다.\n키워드: 학습\n서론\n"
-        "1. 참여자가 설문을 마쳤다.\n표 1. 학습 계획\n출처: https://example.org/table\n"
+        "1. 참여자가 설문을 마쳤다.\n부록 B에 설문지를 실었다.\n"
+        "표 1. 학습 계획\n출처: https://example.org/table\n"
         "출처: https://example.org/paper\n",
         encoding="utf-8",
     )
@@ -327,6 +328,7 @@ def test_flat_content_and_table_source_are_not_document_headings_or_citations(
     }
     assert bodies["결과: 연구가 이어졌다."] == "논문 초록·키워드"
     assert bodies["1. 참여자가 설문을 마쳤다."] == "논문 본문"
+    assert bodies["부록 B에 설문지를 실었다."] == "논문 본문"
     assert bodies["주. https://example.org/table"] == "표 주"
     bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
     assert "https://example.org/table" not in _text(bibliography_box)
@@ -364,8 +366,14 @@ def test_extracts_consecutive_table_grids_and_keeps_the_cover_title(
     assert main(["hwpx-tables", str(pdf), "-o", str(tables)]) == 0
     entries = json.loads(tables.read_text())
     assert entries["1"]["rows"] == [["Step", "Action"], ["1", "Learn"], ["2", "Apply"]]
+    if continuation:
+        for path, caption in ((source, continuation), (korean, "표 1 (계속).")):
+            text = path.read_text(encoding="utf-8")
+            path.write_text(f"{text}p.453\n{caption}\n", encoding="utf-8")
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
+    (merged_table,) = section.findall(".//{*}tbl[@repeatHeader='1']")
+    assert merged_table.get("rowCnt") == "3"
     bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
     assert "원제  Learning Again" in _text(bibliography_box)
     assert "This is not the title" not in _text(bibliography_box)
@@ -398,3 +406,43 @@ def test_running_header_distinguishes_single_and_multiple_authors(
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
     assert _text(_find(section, ".//{*}header")).startswith(label)
+
+
+def test_keeps_paper_citation_after_the_last_table_note(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        source.read_text(encoding="utf-8") + "© 2025 https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        korean.read_text(encoding="utf-8") + "출처: https://example.org/paper\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
+    assert "https://example.org/paper" in _text(bibliography_box)
+    assert _text(list(section)[-1]) == "출처: https://example.org/paper"
+
+
+def test_keeps_original_references_before_translated_table_and_figure_captions(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nReferences\nExample, J. (2020). Learning to learn.\n"
+        "Table 1. Learning plan\nNote. Source note.\nFigure 1. Learning model\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.452\n다시 배우기\n참고문헌\n예시 번역\n표 1. 학습 계획\n주. 주석.\n"
+        "그림 1. 학습 모델\n",
+        encoding="utf-8",
+    )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    full = _text(section)
+    assert full.index("[2] Other, P. Work in progress.") < full.index("표 1. 학습 계획")
+    assert full.index("표 1. 학습 계획") < full.index("그림 1. 학습 모델")
