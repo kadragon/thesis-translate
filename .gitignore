@@ -163,6 +163,9 @@ cython_debug/
 *.txt
 glossary.json
 *_terms.json
+*_tables.json
+*_tables_ko.json
+*_ko.hwpx
 *_review.md
 
 # Translation state files

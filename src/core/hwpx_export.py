@@ -1,0 +1,542 @@
+"""Build an editable academic HWPX from aligned source and translation blocks."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from math import ceil
+from typing import TYPE_CHECKING
+from unicodedata import east_asian_width
+
+from hwpx import HwpxDocument
+
+from src.core.alignment import PAGE_MARKER
+from src.core.paper_pdf import (
+    ABSTRACT,
+    REFERENCES,
+    TABLE_CAPTION,
+    TABLE_NOTE,
+    Bibliography,
+    PaperTable,
+    heading_level,
+    text_key,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from datetime import date
+
+    from hwpx.oxml import HwpxOxmlParagraph
+
+    from src.core.paper_pdf import PaperPDF
+
+_HEADER_TITLE_LIMIT = 38
+_BOX_SIDE_MARGIN = 500
+_BOX_VERTICAL_MARGIN = 340
+_WIDE_CHARACTERS = {"F", "W"}
+
+_ANNOTATION = re.compile(r"^\s*\(([^()]+)\)")
+_SOURCE_LINE = re.compile(r"^(?:출처|source)\s*:\s*", re.IGNORECASE)
+_NUMBERED_MARKUP = re.compile(r"^#{1,3}\s+")
+_SECONDARY_ABSTRACT = re.compile(r"^(?:resumen|resumo)$", re.IGNORECASE)
+_KEYWORDS = re.compile(
+    r"^(?:keywords|palabras clave|palavras-chave|키워드|주제어)\s*:", re.IGNORECASE
+)
+_URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
+
+
+class _TermNotes:
+    def __init__(self, terms: list[dict[str, str]]) -> None:
+        self.terms: dict[str, list[str]] = {}
+        for entry in terms:
+            original, korean = entry["term"], entry["translation"]
+            if korean.casefold() != original.casefold() and korean.strip():
+                self.terms.setdefault(korean, []).append(original)
+        self.used: set[str] = set()
+        keys = sorted(self.terms, key=len, reverse=True)
+        self.pattern = (
+            re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, keys)) + ")")
+            if keys
+            else None
+        )
+
+    def runs(self, source: str, translation: str) -> Iterator[tuple[str, bool]]:
+        if not self.pattern:
+            yield translation, False
+            return
+        cursor = 0
+        source = source.casefold()
+        for match in self.pattern.finditer(translation):
+            if match.start() < cursor:
+                continue
+            existing = _ANNOTATION.match(translation[match.end() :])
+            originals = self.terms[match[0]]
+            original = next(
+                (
+                    term
+                    for term in originals
+                    if existing and term.casefold() == existing[1].strip().casefold()
+                ),
+                "",
+            )
+            end = match.end() + (existing.end() if original and existing else 0)
+            if not original:
+                original = next(
+                    (
+                        term
+                        for term in originals
+                        if re.search(
+                            rf"(?<!\w){re.escape(term.casefold())}(?!\w)", source
+                        )
+                    ),
+                    "",
+                )
+            if not original:
+                continue
+            yield translation[cursor : match.end()], False
+            if original.casefold() not in self.used:
+                self.used.add(original.casefold())
+                yield f"({original})", True
+            cursor = end
+        if cursor < len(translation):
+            yield translation[cursor:], False
+
+
+@dataclass(frozen=True)
+class _Style:
+    name: str
+    size: int
+    align: str = "LEFT"
+    bold: bool = False
+    color: str = "#000000"
+    spacing: int = 150
+    indent: int = 0
+    left: int = 0
+    before: int = 0
+    after: int = 0
+    keep: bool = False
+
+
+_STYLE_SPECS = {
+    "title": _Style("논문 제목", 15, "CENTER", bold=True, after=800, keep=True),
+    "body": _Style("논문 본문", 12, "JUSTIFY", spacing=200, indent=1200, after=400),
+    "front": _Style("논문 초록·키워드", 12, "JUSTIFY", spacing=200, after=400),
+    "abstract": _Style("초록 제목", 12, bold=True, before=800, after=400, keep=True),
+    "page": _Style(
+        "원문 쪽 번호", 9, color="#666666", before=300, after=300, keep=True
+    ),
+    "meta": _Style("서지 정보", 9, after=80),
+    "table": _Style("표 내용", 9, spacing=140),
+    "table_header": _Style("표 머리행", 9, bold=True, spacing=140),
+    "caption": _Style("표 제목", 10, bold=True, before=500, keep=True),
+    "note": _Style("표 주", 9, color="#444444", after=500),
+    "reference": _Style("참고문헌 항목", 10, indent=-1000, left=1000, after=250),
+    "source": _Style("출처", 10, before=600, after=250),
+}
+
+
+@dataclass(frozen=True)
+class _StyleIds:
+    style: str
+    paragraph: str
+    char: str
+
+
+def _styles(document: HwpxDocument) -> dict[str, _StyleIds]:
+    specs = dict(_STYLE_SPECS)
+    outlines = document.styles.ensure_outline_styles()
+    numbering = document.sections[0].properties.outline_shape_id_ref
+    for level, outline in enumerate(outlines[:3], 1):
+        specs[f"h{level}"] = _Style(
+            outline.name or f"개요 {level}",
+            14 if level == 1 else 12,
+            bold=True,
+            before=1000 if level == 1 else 700,
+            after=400,
+            keep=True,
+        )
+        if numbering is not None:
+            document.styles.set_numbering_level(numbering, level, text="")
+    styles = {}
+    for key, spec in specs.items():
+        outline_style = document.styles.get(spec.name)
+        paragraph = document.styles.ensure_paragraph_format(
+            base_para_pr_id_ref=outline_style.para_pr_id_ref if outline_style else None,
+            alignment=spec.align,
+            margins={
+                "intent": spec.indent,
+                "left": spec.left,
+                "right": 0,
+                "prev": spec.before,
+                "next": spec.after,
+            },
+            line_spacing=spec.spacing,
+            break_setting={
+                "keep_with_next": spec.keep,
+                "widow_orphan": True,
+                "break_non_latin_word": "BREAK_WORD",
+            },
+        )
+        char = document.styles.ensure_run(
+            font="맑은 고딕",
+            size=spec.size,
+            bold=spec.bold,
+            color=spec.color,
+        )
+        style = document.styles.ensure_style(
+            spec.name,
+            para_pr_id_ref=paragraph,
+            char_pr_id_ref=char,
+        )
+        styles[key] = _StyleIds(style, paragraph, char)
+    return styles
+
+
+def _term_style(document: HwpxDocument, char_id: str) -> str:
+    return document.styles.ensure_run(
+        base_char_pr_id_ref=char_id, size=8, color="#555555"
+    )
+
+
+class _Document:
+    def __init__(
+        self,
+        title: str,
+        bibliography: Bibliography,
+        translated_on: date,
+        title_runs: Iterator[tuple[str, bool]],
+    ) -> None:
+        self.document = HwpxDocument.new()
+        self.document.page.setup(
+            paper_size="A4",
+            margin_left_mm=20,
+            margin_right_mm=20,
+            margin_top_mm=15,
+            margin_bottom_mm=10,
+            header_margin_mm=5,
+            footer_margin_mm=5,
+        )
+        self.styles = _styles(self.document)
+        width = self.document.paragraphs[0].available_width
+        assert width is not None  # The A4 page setup supplies a body width.
+        self.width = width
+        self.border = self.document.styles.ensure_border_fill(
+            border_color="#444444",
+            border_width_mm=0.12,
+        )
+        self.shaded = self.document.styles.ensure_border_fill(
+            border_color="#444444",
+            border_width_mm=0.12,
+            fill_color="#EEEEEE",
+        )
+        first = self.document.paragraphs[0]
+        self._apply(first, "title")
+        self._runs(first, "title", title_runs)
+        self.document.parts.set_document_metadata(
+            title=title, creator=bibliography.authors or None
+        )
+        self._bibliography(bibliography, translated_on)
+        self.document.page.set_header(text=_running_title(bibliography, title))
+        self.document.page.set_page_number(control=False)
+
+    def _apply(self, paragraph: HwpxOxmlParagraph, role: str) -> None:
+        style = self.styles[role]
+        paragraph.style_id_ref = style.style
+        paragraph.para_pr_id_ref = style.paragraph
+
+    def _bibliography(self, info: Bibliography, translated_on: date) -> None:
+        values = (
+            ("원제", info.title),
+            ("저자", info.authors),
+            ("소속", info.affiliation),
+            ("수록 도서·학술지", info.publication),
+            ("원문 쪽", info.pages),
+            ("DOI", info.doi),
+            ("라이선스", info.license),
+            ("출처 URL", info.url),
+            ("번역일", translated_on.isoformat()),
+            ("번역·검토", "AI 번역 후 검토"),
+        )
+        # An inline HWPX table uses the stored cell height on some readers.
+        # Budget enough room for wrapping rather than leaving the default height.
+        spec = _STYLE_SPECS["meta"]
+        width = self.width - 2 * _BOX_SIDE_MARGIN
+        line_height = spec.size * spec.spacing + spec.after
+        height = 2 * _BOX_VERTICAL_MARGIN
+        for label, value in values:
+            text = f"{label}  {value or '—'}"
+            units = sum(
+                100 if east_asian_width(ch) in _WIDE_CHARACTERS else 64 for ch in text
+            )
+            height += ceil(units * spec.size / width) * line_height
+        table = self.document.add_table(
+            1,
+            1,
+            width=self.width,
+            height=height,
+            border_fill_id_ref=self.border,
+        )
+        table.set_cell_border_fill(0, 0, self.shaded)
+        table.set_in_margins(
+            left=_BOX_SIDE_MARGIN,
+            right=_BOX_SIDE_MARGIN,
+            top=_BOX_VERTICAL_MARGIN,
+            bottom=_BOX_VERTICAL_MARGIN,
+        )
+        cell = table.cell(0, 0)
+        style = self.styles["meta"]
+        label_char = self.document.styles.ensure_run(
+            base_char_pr_id_ref=style.char, bold=True
+        )
+        for index, (label, value) in enumerate(values):
+            p = cell.paragraphs[0] if index == 0 else cell.add_paragraph()
+            self._apply(p, "meta")
+            p.add_run(f"{label}  ", char_pr_id_ref=label_char)
+            p.add_run(value or "—", char_pr_id_ref=style.char)
+
+    def paragraph(
+        self, text: str, role: str, runs: Iterator[tuple[str, bool]] | None = None
+    ) -> None:
+        style = self.styles[role]
+        p = self.document.add_paragraph(
+            style=style.style,
+            para_pr_id_ref=style.paragraph,
+            include_run=False,
+        )
+        self._runs(p, role, runs if runs is not None else iter([(text, False)]))
+
+    def _runs(
+        self, p: HwpxOxmlParagraph, role: str, runs: Iterator[tuple[str, bool]]
+    ) -> None:
+        char = self.styles[role].char
+        for text, annotated in runs:
+            if text:
+                p.add_run(
+                    text,
+                    char_pr_id_ref=_term_style(self.document, char)
+                    if annotated
+                    else char,
+                )
+
+    def table(self, table: PaperTable, original: PaperTable, terms: _TermNotes) -> None:
+        caption = f"표 {table.number}" + (f". {table.caption}" if table.caption else "")
+        self.paragraph(caption, "caption")
+        native = self.document.add_table(
+            len(table.rows),
+            len(table.rows[0]),
+            width=self.width,
+            border_fill_id_ref=self.border,
+            treat_as_char=False,
+            page_split="CELL",
+            header_rows=1,
+        )
+        if original.widths:
+            native.set_column_widths(original.widths)
+        native.set_in_margins(left=250, right=250, top=180, bottom=180)
+        for first_row, first_col, last_row, last_col in original.spans:
+            native.merge_cells(first_row, first_col, last_row, last_col)
+        for row_index, (row, originals) in enumerate(
+            zip(table.rows, original.rows, strict=True)
+        ):
+            role = "table" if row_index else "table_header"
+            for col_index, (cell_text, source_text) in enumerate(
+                zip(row, originals, strict=True)
+            ):
+                if cell_text is None:
+                    continue
+                cell = native.cell(row_index, col_index)
+                cell.border_fill_id_ref = self.border if row_index else self.shaded
+                p = cell.paragraphs[0]
+                self._apply(p, role)
+                self._runs(p, role, terms.runs(source_text or "", cell_text))
+        if table.note:
+            self.paragraph(
+                f"주. {table.note}",
+                "note",
+                terms.runs(original.note, f"주. {table.note}"),
+            )
+
+
+def _running_title(bibliography: Bibliography, title: str) -> str:
+    first_author, separator, _ = bibliography.authors.partition(",")
+    author_year = first_author + (" 외" if separator else "")
+    if bibliography.year:
+        author_year += f"({bibliography.year})" if author_year else bibliography.year
+    short = title.split(":", 1)[0]
+    if len(short) > _HEADER_TITLE_LIMIT:
+        short = short[:_HEADER_TITLE_LIMIT].rsplit(" ", 1)[0] + "…"
+    return ", ".join(filter(None, (author_year, short)))
+
+
+def _front_info(
+    info: Bibliography, source: list[str], citations: list[str]
+) -> tuple[Bibliography, int | None]:
+    key = text_key(info.title)
+    title_index = next(
+        (i for i, text in enumerate(source) if key and text_key(text) == key), None
+    )
+    if title_index is None:
+        title_index = next(
+            (i for i, text in enumerate(source) if not PAGE_MARKER.fullmatch(text)),
+            None,
+        )
+    markers = [text[2:] for text in source if PAGE_MARKER.fullmatch(text)]
+    page_range = (
+        (f"{markers[0]}\u2013{markers[-1]}" if len(markers) > 1 else markers[0])
+        if markers
+        else ""
+    )
+    url = _URL.search(" ".join(reversed(citations)))
+    info = replace(
+        info,
+        title=info.title or (source[title_index] if title_index is not None else ""),
+        pages=info.pages or page_range,
+        url=url[0].rstrip(".,;)") if url else info.url,
+    )
+    return info, title_index
+
+
+def _table_with_translation(
+    original: PaperTable, extra: PaperTable, caption: str, note: str
+) -> PaperTable:
+    return replace(
+        original,
+        rows=extra.rows,
+        caption=caption or extra.caption or original.caption,
+        note=note or extra.note or original.note,
+    )
+
+
+def _table_at(
+    number: str,
+    text: str,
+    next_block: tuple[str, str],
+    paper: PaperPDF,
+    translations: dict[str, PaperTable],
+) -> tuple[PaperTable, PaperTable, bool]:
+    extra = translations.get(number)
+    original = paper.tables.get(number) or extra
+    if original is None:
+        msg = f"표 {number}의 셀 경계를 읽지 못했습니다. --tables로 셀을 지정하세요."
+        raise ValueError(msg)
+    translated_caption = TABLE_CAPTION.fullmatch(text)
+    title = (translated_caption[2] or "") if translated_caption else text
+    has_note = bool(TABLE_NOTE.fullmatch(next_block[0]))
+    note_text = next_block[1] if has_note else ""
+    translated_note = TABLE_NOTE.fullmatch(note_text)
+    note = translated_note[1] if translated_note else note_text
+    if extra and extra.note != original.note:
+        note = extra.note
+    return (
+        _table_with_translation(original, extra or original, title, note),
+        original,
+        has_note,
+    )
+
+
+def _main_blocks(
+    blocks: list[tuple[str, str]], paper: PaperPDF, title_index: int | None
+) -> Iterator[tuple[str, str, str]]:
+    """Identify structural roles in the order of the translation."""
+    primary_seen = reference_section = False
+    abstract = ""
+    for i, (source, text) in enumerate(blocks):
+        if i == title_index or _SOURCE_LINE.match(text):
+            continue
+        if PAGE_MARKER.fullmatch(source):
+            yield source, f"[{source}]", "page"
+            continue
+        reference_heading = REFERENCES.fullmatch(source)
+        reference_section = reference_section or bool(reference_heading)
+        if reference_section:
+            if not paper.references:
+                role = "h1" if reference_heading else "reference"
+                yield source, "참고문헌" if reference_heading else source, role
+            continue
+        if ABSTRACT.fullmatch(source):
+            abstract = (
+                "secondary"
+                if primary_seen and _SECONDARY_ABSTRACT.fullmatch(source)
+                else "primary"
+            )
+            primary_seen = True
+            if abstract == "primary":
+                yield source, text, "abstract"
+            continue
+        level = heading_level(source, paper.bibliography.chapter, paper.headings)
+        if _KEYWORDS.match(source) and abstract:
+            if abstract == "primary":
+                yield source, text, "front"
+            abstract = ""
+            continue
+        if level:
+            abstract = ""
+            yield source, _NUMBERED_MARKUP.sub("", text), f"h{level}"
+        elif abstract != "secondary":
+            yield source, text, "front" if abstract else "body"
+
+
+def _body(
+    export: _Document,
+    paper: PaperPDF,
+    blocks: list[tuple[str, str, str]],
+    translations: dict[str, PaperTable],
+    terms: _TermNotes,
+) -> None:
+    emitted: set[str] = set()
+    skip_note = False
+    for i, (source, text, role) in enumerate(blocks):
+        if skip_note:
+            skip_note = False
+            continue
+        caption = TABLE_CAPTION.fullmatch(source)
+        if caption and role in {"body", "front"}:
+            next_block = blocks[i + 1][:2] if i + 1 < len(blocks) else ("", "")
+            table, original, skip_note = _table_at(
+                caption[1], text, next_block, paper, translations
+            )
+            export.table(table, original, terms)
+            emitted.add(table.number)
+        elif role in {"page", "reference"}:
+            export.paragraph(text, role)
+        else:
+            export.paragraph(text, role, terms.runs(source, text))
+
+    for number, original in paper.tables.items():
+        if number not in emitted:
+            table = _table_with_translation(
+                original, translations.get(number, original), "", ""
+            )
+            export.table(table, original, terms)
+
+
+def build_hwpx(
+    paper: PaperPDF,
+    blocks: list[tuple[str, str]],
+    terms: list[dict[str, str]],
+    tables: dict[str, PaperTable],
+    translated_on: date,
+) -> bytes:
+    """Apply the academic template without rewriting the aligned input files."""
+    citations = [text for _, text in blocks if _SOURCE_LINE.match(text)]
+    info, title_index = _front_info(
+        paper.bibliography, [source for source, _ in blocks], citations
+    )
+    source_title, title = (
+        blocks[title_index] if title_index is not None else (info.title, info.title)
+    )
+    annotations = _TermNotes(terms)
+    export = _Document(
+        title, info, translated_on, annotations.runs(source_title, title)
+    )
+    visible = list(_main_blocks(blocks, paper, title_index))
+    _body(export, paper, visible, tables, annotations)
+    if paper.references:
+        export.paragraph("참고문헌", "h1")
+        for reference in paper.references:
+            export.paragraph(reference, "reference")
+    for citation in citations:
+        export.paragraph(citation, "source")
+    if info.url and all(info.url not in citation for citation in citations):
+        export.paragraph(f"출처 URL  {info.url}", "source")
+    return export.document.to_bytes()

@@ -6,6 +6,9 @@
 |------|------|-----------|
 | `src/core/pdf_extractor.py` | `pdftotext -bbox-layout` → paragraph blocks with `p.N` markers | stdlib |
 | `src/core/alignment.py` | Block I/O and `verify` checks (structure, numbers, figure refs, terms) | stdlib |
+| `src/core/paper_pdf.py` | PDF bibliography, text headings, native table grids and references | stdlib, `pdfplumber` |
+| `src/core/hwpx_export.py` | Academic HWPX styling and assembly | `core`, stdlib, `python-hwpx` |
+| `src/hwpx_cli.py` | Aligned HWPX export and table JSON commands | `core`, stdlib |
 | `src/utils/` | Output formatting, Rich logging | stdlib, `rich` |
 | `src/main.py` | `thesis-translate extract\|verify\|format\|dual` CLI | `core`, `utils` |
 | `src/bot/` | Telegram bot: `config` (env), `telegram_api` (urllib client), `handler` (allowlist, PDF/size checks), `intake` (download, stem), `jobs` (queue), `main` (poll loop, wiring) | `core`, `utils`, stdlib `subprocess` |
@@ -17,7 +20,9 @@ Dependency direction: `bot` → `main`/`core`/`utils`. `core` never imports `bot
 The translation step (term table, block-by-block translation, accuracy review, kr-style
 polish) is a procedure in `.claude/skills/translate-paper/SKILL.md` that Claude Code executes.
 Python code only prepares input (`extract`) and checks output (`verify`, `format`, `dual`).
-Any new entry point — including the bot — drives that skill; it does not reimplement it.
+HWPX export consumes the same aligned text and assembles native tables from the PDF
+grid and optional translated table JSON. It reads the original references from the PDF.
+Any new translation entry point drives the skill.
 
 ## Telegram Bot — decided constraints
 
