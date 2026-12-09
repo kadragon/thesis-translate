@@ -28,27 +28,3 @@ jobs:
         run: uv run mypy .
       - name: Run tests
         run: uv run pytest
-
-  deploy:
-    needs: tests
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    # Repo-scoped runner on the bot's server (docs/runbook.md).
-    runs-on: [self-hosted, Linux]
-    # deploy.sh waits up to 5 hours for a running translation job.
-    timeout-minutes: 330
-    permissions:
-      contents: read
-    concurrency:
-      group: thesis-bot-production
-      cancel-in-progress: false
-    env:
-      DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
-      DEPLOY_SHA: ${{ github.sha }}
-      GIT_TERMINAL_PROMPT: "0"
-    steps:
-      - name: Deploy verified commit
-        shell: bash
-        run: |
-          set -euo pipefail
-          : "${DEPLOY_DIR:?Set the DEPLOY_DIR repository variable}"
-          "$DEPLOY_DIR/scripts/deploy.sh" "$DEPLOY_SHA"

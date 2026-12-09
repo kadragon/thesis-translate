@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Deploy on the server checkout: update main, rebuild the image while the bot
 # keeps running, wait until no translation job is running, then swap the
-# container. Manual: scripts/deploy.sh   CI: scripts/deploy.sh <commit-sha>
+# container.
+#   scripts/deploy.sh          manual deploy of origin/main
+#   scripts/deploy.sh --auto   timer run (deploy/thesis-deploy.timer): deploy
+#                              only a new origin/main whose CI push run passed
 #
 # Wrapped in main() so bash parses the whole file before git rewrites it.
 set -euo pipefail
@@ -17,26 +20,41 @@ job_running() {
   [ -n "$(docker compose exec -T thesis-bot ls -A /jobs)" ]
 }
 
+ci_passed() {
+  local conclusion
+  conclusion=$(gh run list --commit "$1" --workflow ci.yml --event push \
+    --json conclusion --jq '.[0].conclusion // ""')
+  [ "$conclusion" = success ]
+}
+
 main() {
   cd "$(dirname "$0")/.."
-  local sha="${1:-}"
+  local auto=false
+  [ "${1:-}" = --auto ] && auto=true
 
   # Never deploy over local changes or from another branch.
   test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
   test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }
   test -z "$(git status --porcelain)" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
 
-  git fetch origin main
-  if [ -n "$sha" ]; then
-    # An older CI run must not roll back a newer deployment.
-    if [ "$(git rev-parse origin/main)" != "$sha" ]; then
-      echo "더 새로운 커밋이 있어 이 배포를 건너뜁니다: $sha"
+  git fetch --quiet origin main
+  local target
+  target=$(git rev-parse origin/main)
+  if $auto; then
+    # Each case below exits 0; the next timer run tries again.
+    if [ "$target" = "$(git rev-parse HEAD)" ]; then
       exit 0
     fi
-    git merge --ff-only "$sha"
-  else
-    git merge --ff-only origin/main
+    if ! ci_passed "$target"; then
+      echo "CI가 아직 통과하지 않아 배포를 미룹니다: ${target:0:7}"
+      exit 0
+    fi
+    if job_running; then
+      echo "번역 작업이 진행 중이라 배포를 미룹니다: ${target:0:7}"
+      exit 0
+    fi
   fi
+  git merge --ff-only "$target"
 
   # Compose bind-mounts glossary.json; a missing source would be created as a directory.
   # Jobs read it as their own UID: readable by all, writable only by its owner.
@@ -60,7 +78,7 @@ main() {
 
   # Only one bot may poll the token: also remove the pre-Compose `docker run` container.
   docker rm -f thesis-bot 2>/dev/null || true
-  docker compose up -d --no-build --force-recreate
+  docker compose up -d --no-build
   docker compose ps
   echo "배포 완료: $(git rev-parse --short HEAD). 로그: docker compose logs -f thesis-bot"
 }

@@ -66,28 +66,31 @@ and deliberately sets no `init` (see below). Every redeploy recreates the contai
 discards anything a job wrote, since outputs live only in the container (they reach the
 user via Telegram; `docker compose cp thesis-bot:/app/outputs/<stem>/ .` first if needed).
 
-Deployment: a push to `main` runs CI's `deploy` job on a self-hosted runner registered to
-this repo on the bot's server (labels `self-hosted`, `Linux`), which calls
-`scripts/deploy.sh <sha>` in the checkout named by the `DEPLOY_DIR` repository variable. Run
-the same script by hand (no argument) to deploy without CI. It refuses to run off `main`,
-with local changes, or without `.env`; with a SHA it skips when `origin/main` has moved on
-(a newer run deploys). It fast-forwards `main`, builds the image while the old bot keeps
-serving, then waits while `/jobs` in the container is non-empty (a job is running; queued
-jobs follow at once) — polling every minute, failing after `DEPLOY_WAIT_SECONDS` (default
-5 h) — and only then removes the pre-Compose `thesis-bot` container if present (only one
-bot may poll a token) and recreates the service. A job that arrives in the seconds between
-the last check and the swap is still lost. After a deploy, check
-`docker compose logs --tail=100 thesis-bot` and send the bot a message.
+Deployment is pull-based: a user systemd timer on the bot's server
+(`deploy/thesis-deploy.timer`, every 5 min) runs `scripts/deploy.sh --auto`. No
+self-hosted runner: this repo is public, and a fork PR could point a workflow at one. An
+auto run deploys only when `origin/main` is ahead of the checkout, CI's push run for that
+commit (`gh run list`, needs `gh auth` on the server) concluded `success`, and no
+translation job is running; otherwise it exits 0 and the next run tries again. Run
+`scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
+refuses to run off `main`, with local changes, or without `.env`; fast-forwards `main`;
+builds the image while the old bot keeps serving; then waits while `/jobs` in the
+container is non-empty (a job is running; queued jobs follow at once) — polling every
+minute, failing after `DEPLOY_WAIT_SECONDS` (default 5 h) — and only then removes the
+pre-Compose `thesis-bot` container if present (only one bot may poll a token) and
+recreates the service. A job that arrives in the seconds between the last check and the
+swap is still lost. Check `journalctl --user -u thesis-deploy -n 50` and
+`docker compose logs --tail=100 thesis-bot` after a deploy.
 
-Runner setup (once, on the server): add one runner container to the server's existing
-runner compose setup (the agent-home runners are scoped to that repo and cannot be shared),
-registered to this repo with a token from Settings → Actions → Runners. Give only this
-runner the host Docker socket (`/var/run/docker.sock`, root-equivalent) and a bind mount of
-the checkout at the same path inside and outside the container, so Compose resolves
-`./glossary.json` on the host; the runner user must own the checkout. Then set the
-`DEPLOY_DIR` repository variable to that path. The first
-automatic deploy still runs the server's old `deploy.sh` (no job wait); deploy once by
-hand after merging this.
+Timer setup (once, as the checkout owner; needs lingering, `loginctl enable-linger`):
+
+```bash
+cp deploy/thesis-deploy.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now thesis-deploy.timer
+```
+
+The unit assumes the checkout at `~/Dev/thesis-translate`; edit `ExecStart` otherwise.
 
 What the image guarantees:
 
