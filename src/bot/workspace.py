@@ -44,7 +44,7 @@ LINKED_ENTRIES = (
     "CLAUDE.local.md",
     ".python-version",
 )
-OUTPUT_SUFFIXES = ("_en.txt", "_ko.txt", "_terms.json", "_review.md")
+OUTPUT_SUFFIXES = ("_en.txt", "_ko.txt", "_terms.json", "_review.md", "_tables_ko.json")
 MAX_OUTPUT_BYTES = 100 * 1024 * 1024
 SHARED_TMP_DIRS = (Path("/tmp"), Path("/var/tmp"), Path("/dev/shm"))
 _JOB_ID = re.compile(r"^[\w-]+$")
@@ -181,7 +181,9 @@ class Isolation:
         logger.error("작업 UID %d의 프로세스가 아직 남아 있습니다.", space.uid)
         return False
 
-    def collect(self, space: JobSpace, stem: str) -> Path:
+    def collect(
+        self, space: JobSpace, stem: str, suffixes: tuple[str, ...] = OUTPUT_SUFFIXES
+    ) -> Path:
         """Copy regular output files into root-owned ``outputs/<stem>/``.
 
         Call only after :meth:`sweep`. The workdir is opened without following
@@ -201,7 +203,7 @@ class Isolation:
                 )
                 return dest
             try:
-                for suffix in OUTPUT_SUFFIXES:
+                for suffix in suffixes:
                     _copy_regular(work_fd, f"{stem}{suffix}", dest_fd)
             finally:
                 os.close(work_fd)

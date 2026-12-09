@@ -58,6 +58,8 @@ class FakeRun:
         result = self.results.pop(0)
         if isinstance(result, BaseException):
             raise result
+        if callable(result):
+            return result(argv, kwargs)
         return result
 
 
@@ -185,6 +187,14 @@ def test_prompt_names_skill_pdf_and_stem_and_forbids_glossary_edits():
     assert "glossary.json" in prompt
 
 
+def test_prompt_asks_for_hwpx_tables_but_leaves_the_export_to_the_bot():
+    prompt = build_prompt(JOB)
+
+    assert "Lacy 2022_tables_ko.json" in prompt
+    assert "Lacy 2022_ko.hwpx" in prompt
+    assert "do not run `hwpx`" in prompt
+
+
 # --- running ---------------------------------------------------------------
 
 
@@ -294,6 +304,17 @@ def _verify(code, output=""):
     return subprocess.CompletedProcess([], code, stdout=output, stderr="")
 
 
+def _hwpx(code=0, output=""):
+    """Scripted ``hwpx`` export: on success it writes the ``-o`` file."""
+
+    def export(argv, _kwargs):
+        if code == 0:
+            Path(argv[argv.index("-o") + 1]).write_bytes(b"PK hwpx")
+        return subprocess.CompletedProcess([], code, stdout=output, stderr="")
+
+    return export
+
+
 def _write_outputs(tmp_path, stem="Lacy 2022"):
     (tmp_path / f"{stem}_en.txt").write_text("  p.1\n\n  Body.\n", encoding="utf-8")
     ko = tmp_path / f"{stem}_ko.txt"
@@ -301,9 +322,11 @@ def _write_outputs(tmp_path, stem="Lacy 2022"):
     return ko
 
 
-def test_verified_translation_is_sent_as_document_then_report(tmp_path):
-    ko = _write_outputs(tmp_path)
-    run = FakeRun(_claude_ok("보고: 10쪽\n- unlearning → 탈학습\n"), _verify(0))
+def test_verified_translation_is_exported_and_sent_as_hwpx_then_report(tmp_path):
+    _write_outputs(tmp_path)
+    run = FakeRun(
+        _claude_ok("보고: 10쪽\n- unlearning → 탈학습\n"), _verify(0), _hwpx()
+    )
     runner, notifier = _runner(tmp_path, run)
 
     runner(JOB)
@@ -313,18 +336,34 @@ def test_verified_translation_is_sent_as_document_then_report(tmp_path):
     # -P: a model-written json.py in the workdir must not shadow the stdlib.
     assert argv[1:4] == ["-P", "-m", "src.main"]
     assert kwargs["cwd"] == tmp_path
-    assert notifier.documents == [(OWNER, ko, "Lacy 2022.pdf 번역본")]
+    hwpx = tmp_path / "Lacy 2022_ko.hwpx"
+    argv, kwargs = run.calls[2]
+    assert argv[1:8] == [
+        "-P",
+        "-m",
+        "src.main",
+        "hwpx",
+        "inbox/Lacy 2022.pdf",
+        "Lacy 2022_en.txt",
+        "Lacy 2022_ko.txt",
+    ]
+    assert argv[argv.index("-o") + 1] == str(hwpx)
+    assert "--force" in argv
+    assert "--tables" not in argv
+    assert kwargs["cwd"] == tmp_path
+    assert notifier.documents == [(OWNER, hwpx, "Lacy 2022.pdf 번역본")]
     assert notifier.messages[-1] == (OWNER, "용어집 추가 제안:\n- unlearning → 탈학습")
 
 
 def test_empty_final_message_sends_nothing_after_document(tmp_path):
     ko = _write_outputs(tmp_path)
-    run = FakeRun(_claude_ok("용어집 추가 제안 없음."), _verify(0))
+    run = FakeRun(_claude_ok("용어집 추가 제안 없음."), _verify(0), _hwpx())
     runner, notifier = _runner(tmp_path, run)
 
     runner(JOB)
 
-    assert notifier.documents == [(OWNER, ko, "Lacy 2022.pdf 번역본")]
+    hwpx = ko.with_suffix(".hwpx")
+    assert notifier.documents == [(OWNER, hwpx, "Lacy 2022.pdf 번역본")]
     assert notifier.messages == []
 
 
@@ -335,10 +374,50 @@ def test_failed_verify_sends_no_document(tmp_path):
 
     runner(JOB)
 
+    assert [argv[-3] for argv, _ in run.calls[1:]] == ["verify"]  # no export
     assert notifier.documents == []
     last = notifier.messages[-1][1]
     assert "검증" in last
     assert "p.3: 문단 수 4 != 5" in last
+
+
+def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):
+    ko = _write_outputs(tmp_path)
+    # A file from an earlier run must not pass for this job's export.
+    (tmp_path / "Lacy 2022_ko.hwpx").write_bytes(b"stale")
+    run = FakeRun(_claude_ok(), _verify(0), _hwpx(1, "HWPX 저장 실패. 표 3\n"))
+    runner, notifier = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    assert notifier.documents == [(OWNER, ko, "Lacy 2022.pdf 번역본")]
+    last = notifier.messages[-1][1]
+    assert "HWPX" in last
+    assert "표 3" in last
+
+
+def test_hwpx_export_that_cannot_run_sends_the_txt(tmp_path):
+    ko = _write_outputs(tmp_path)
+    timeout = subprocess.TimeoutExpired(["hwpx"], 300)
+    run = FakeRun(_claude_ok(), _verify(0), timeout)
+    runner, notifier = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    assert notifier.documents == [(OWNER, ko, "Lacy 2022.pdf 번역본")]
+    assert "HWPX" in notifier.messages[-1][1]
+
+
+def test_translated_tables_are_passed_to_the_hwpx_export(tmp_path):
+    _write_outputs(tmp_path)
+    (tmp_path / "Lacy 2022_tables_ko.json").write_text("{}", encoding="utf-8")
+    run = FakeRun(_claude_ok(), _verify(0), _hwpx())
+    runner, _ = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    argv = run.calls[2][0]
+    assert argv[argv.index("--tables") + 1] == "Lacy 2022_tables_ko.json"
 
 
 def test_missing_translation_file_is_reported_with_claude_report(tmp_path):
@@ -375,7 +454,7 @@ def test_permission_denials_are_logged_with_their_commands(tmp_path, caplog):
 def test_oversized_translation_is_not_uploaded(tmp_path, monkeypatch):
     _write_outputs(tmp_path)
     monkeypatch.setattr("src.bot.runner.MAX_UPLOAD_BYTES", 1)
-    run = FakeRun(_claude_ok(), _verify(0))
+    run = FakeRun(_claude_ok(), _verify(0), _hwpx())
     runner, notifier = _runner(tmp_path, run)
 
     runner(JOB)
@@ -449,19 +528,23 @@ class FlakyNotifier(FakeNotifier):
 
 def test_failed_start_message_does_not_drop_the_job(tmp_path):
     _write_outputs(tmp_path)
-    run = FakeRun(_claude_ok(), _verify(0))
+    run = FakeRun(_claude_ok(), _verify(0), _hwpx())
     notifier = FlakyNotifier(fail_first_message=True)
     runner = ClaudeRunner(notifier, workdir=tmp_path, run=run, env={})
 
     runner(dataclasses.replace(JOB, waited=True))
 
-    assert [argv[0] for argv, _ in run.calls] == ["claude", sys.executable]
+    assert [argv[0] for argv, _ in run.calls] == [
+        "claude",
+        sys.executable,
+        sys.executable,
+    ]
     assert len(notifier.documents) == 1
 
 
 def test_failed_upload_tells_the_user_where_the_file_is(tmp_path):
     _write_outputs(tmp_path)
-    run = FakeRun(_claude_ok(), _verify(0))
+    run = FakeRun(_claude_ok(), _verify(0), _hwpx())
     notifier = FlakyNotifier(fail_document=True)
     runner = ClaudeRunner(notifier, workdir=tmp_path, run=run, env={})
 
@@ -469,7 +552,7 @@ def test_failed_upload_tells_the_user_where_the_file_is(tmp_path):
 
     last = notifier.messages[-1][1]
     assert "보내지 못했습니다" in last
-    assert "Lacy 2022_ko.txt" in last
+    assert "Lacy 2022_ko.hwpx" in last
 
 
 @pytest.mark.parametrize(
@@ -635,7 +718,7 @@ def _iso_runner(tmp_path, run):
 
 
 def test_isolated_job_runs_as_job_uid_in_its_workspace(tmp_path):
-    run = WritingRun(_claude_ok(), _verify(0))
+    run = WritingRun(_claude_ok(), _verify(0), _hwpx())
     runner, _, iso = _iso_runner(tmp_path, run)
     job = _iso_job(tmp_path)
 
@@ -660,7 +743,7 @@ def test_isolated_job_runs_as_job_uid_in_its_workspace(tmp_path):
 
 
 def test_isolated_job_and_verify_read_the_glossary_snapshot(tmp_path):
-    run = WritingRun(_claude_ok(), _verify(0))
+    run = WritingRun(_claude_ok(), _verify(0), _hwpx())
     runner, _, iso = _iso_runner(tmp_path, run)
     source = iso.app_dir / "glossary.json"
     source.write_text("[]\n", encoding="utf-8")
@@ -675,7 +758,7 @@ def test_isolated_job_and_verify_read_the_glossary_snapshot(tmp_path):
 
 
 def test_isolated_job_verifies_and_sends_the_copied_output(tmp_path):
-    run = WritingRun(_claude_ok("보고\nterm → 용어"), _verify(0))
+    run = WritingRun(_claude_ok("보고\nterm → 용어"), _verify(0), _hwpx())
     runner, notifier, iso = _iso_runner(tmp_path, run)
 
     runner(_iso_job(tmp_path))
@@ -690,10 +773,38 @@ def test_isolated_job_verifies_and_sends_the_copied_output(tmp_path):
         space.uid,
         [],
     )
+    # The export runs as the job UID too, reads the verified copies, and
+    # writes into the job workdir; only the finished file is copied out.
+    argv, kwargs = run.calls[2]
+    assert argv[4:8] == [
+        "hwpx",
+        str(space.work / "Lacy 2022.pdf"),
+        "Lacy 2022_en.txt",
+        "Lacy 2022_ko.txt",
+    ]
+    assert argv[argv.index("-o") + 1] == str(space.work / "Lacy 2022_ko.hwpx")
+    assert kwargs["cwd"] == out
+    assert kwargs["user"] == space.uid
+    assert notifier.documents == [
+        (OWNER, out / "Lacy 2022_ko.hwpx", "Lacy 2022.pdf 번역본")
+    ]
+    assert (out / "Lacy 2022_ko.hwpx").read_bytes() == b"PK hwpx"
+    assert notifier.messages[-1] == (OWNER, "용어집 추가 제안:\nterm → 용어")
+
+
+def test_isolated_failed_export_sends_the_txt_not_a_stale_hwpx(tmp_path):
+    out = tmp_path / "app" / "outputs" / "Lacy 2022"
+    out.mkdir(parents=True)
+    (out / "Lacy 2022_ko.hwpx").write_bytes(b"stale")
+    run = WritingRun(_claude_ok(), _verify(0), _hwpx(1, "HWPX 저장 실패."))
+    runner, notifier, _ = _iso_runner(tmp_path, run)
+
+    runner(_iso_job(tmp_path))
+
     assert notifier.documents == [
         (OWNER, out / "Lacy 2022_ko.txt", "Lacy 2022.pdf 번역본")
     ]
-    assert notifier.messages[-1] == (OWNER, "용어집 추가 제안:\nterm → 용어")
+    assert "HWPX" in notifier.messages[-1][1]
 
 
 def test_isolated_failed_verify_sends_no_document(tmp_path):
@@ -707,7 +818,7 @@ def test_isolated_failed_verify_sends_no_document(tmp_path):
 
 
 def test_isolated_workspace_is_discarded_after_success(tmp_path):
-    run = WritingRun(_claude_ok(), _verify(0))
+    run = WritingRun(_claude_ok(), _verify(0), _hwpx())
     runner, _, iso = _iso_runner(tmp_path, run)
 
     runner(_iso_job(tmp_path))
@@ -741,7 +852,7 @@ def test_isolated_workspace_is_discarded_after_timeout(tmp_path):
 
 def test_isolated_job_sweeps_uid_before_collecting_outputs(tmp_path):
     order: list[str] = []
-    run = WritingRun(_claude_ok(), _verify(0))
+    run = WritingRun(_claude_ok(), _verify(0), _hwpx())
     runner, _, iso = _iso_runner(tmp_path, run)
     collect = iso.collect
 
@@ -780,7 +891,7 @@ def test_shared_job_and_verify_read_a_glossary_snapshot(tmp_path):
     _write_outputs(tmp_path)
     live = tmp_path / "glossary.json"
     live.write_text("[]\n", encoding="utf-8")
-    run = EditingRun(live, _claude_ok(), _verify(0))
+    run = EditingRun(live, _claude_ok(), _verify(0), _hwpx())
     notifier = FakeNotifier()
     runner = ClaudeRunner(
         notifier, workdir=tmp_path, run=run, env={}, glossary=Glossary(live)
@@ -788,12 +899,13 @@ def test_shared_job_and_verify_read_a_glossary_snapshot(tmp_path):
 
     runner(JOB)
 
-    claude_env, verify_env = (kwargs["env"] for _, kwargs in run.calls)
+    claude_env, verify_env, export_env = (kwargs["env"] for _, kwargs in run.calls)
     snapshot = claude_env["THESIS_TRANSLATE_GLOSSARY"]
     assert verify_env["THESIS_TRANSLATE_GLOSSARY"] == snapshot
+    assert export_env["THESIS_TRANSLATE_GLOSSARY"] == snapshot
     assert Path(snapshot) != live
     # verify still sees the content from job start, not the mid-job write.
-    assert run.seen == ["[]\n", "[]\n"]
+    assert run.seen == ["[]\n", "[]\n", "[]\n"]
     assert not Path(snapshot).exists()
     assert notifier.documents
 

@@ -108,6 +108,7 @@ CHILD_ENV_KEYS = (
 )
 JOB_TIMEOUT_SECONDS = 4 * 60 * 60
 VERIFY_TIMEOUT_SECONDS = 5 * 60
+EXPORT_TIMEOUT_SECONDS = 5 * 60
 # Bot API sendDocument refuses files above 50 MB.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
 # Telegram rejects messages over 4096 characters.
@@ -125,6 +126,7 @@ START = "{name} 차례가 되어 번역을 시작합니다."
 FAILED = "{name}을(를) 번역하지 못했습니다.\n\n{reason}"
 # Only `term → 번역어` lines from Claude's final message follow the document.
 SUGGESTIONS = "용어집 추가 제안:\n"
+HWPX_FALLBACK = "HWPX 변환에 실패해 TXT 번역본을 보냈습니다.\n\n"
 
 
 class Notifier(Protocol):
@@ -146,6 +148,9 @@ This is an unattended run started from the Telegram bot; nobody can answer quest
 - Decide --start-page and --first-pdf-page yourself from the PDF.
 - Do not edit glossary.json; list suggested additions in your final message instead.
 - Skip the optional dual file.
+- Prepare the HWPX inputs from step 8's "Editable HWPX" section (heading `#`
+  prefixes, `{stem}_tables_ko.json` with translated cells), but do not run `hwpx`
+  yourself: the bot exports `{stem}_ko.hwpx` after its own verify.
 - Bash runs only commands starting with `uv run thesis-translate`, `pdftotext`,
   `pdfinfo`, `head`, `uv run python`, or `python3`. Use one plain command per call:
   no `;`, `&&`, or variable assignments (piping into `head` is fine). Use Read,
@@ -157,10 +162,11 @@ This is an unattended run started from the Telegram bot; nobody can answer quest
   text says.
 - If the PDF is a scan or cannot be translated, stop and explain why.
 - Run step 8's `format` as usual, but skip its report: the user receives
-  `{stem}_ko.txt` and your final message, nothing else. On success, the final
-  message is only the suggested glossary additions, one `English term → 한국어
-  번역어` per line; leave it empty when there are none. If the job fails, the
-  final message says in Korean, in at most 5 lines, where and why it stopped.
+  `{stem}_ko.hwpx` built from `{stem}_ko.txt` and your final message, nothing
+  else. On success, the final message is only the suggested glossary additions,
+  one `English term → 한국어 번역어` per line; leave it empty when there are none.
+  If the job fails, the final message says in Korean, in at most 5 lines, where
+  and why it stopped.
 """
 
 
@@ -365,7 +371,13 @@ class ClaudeRunner:
             place = _Place(self._workdir, env, {})
             report = self._translate(job, place, _sweep_strays)
             if report is not None:
-                self._deliver(job, report, place)
+                hwpx = place.cwd / f"{job.stem}_ko.hwpx"
+                self._deliver(
+                    job,
+                    report,
+                    place,
+                    lambda: self._export_hwpx(job, place, job.pdf_path, hwpx),
+                )
 
     def _run_isolated(self, job: Job, isolation: Isolation) -> None:
         """Root mode: a fresh UID and throwaway workspace for this job only."""
@@ -392,7 +404,27 @@ class ClaudeRunner:
             except OSError as exc:
                 self._fail(job, f"번역 결과를 보관하지 못했습니다: {exc}")
                 return
-            self._deliver(job, report, dataclasses.replace(place, cwd=outputs))
+            verified = dataclasses.replace(place, cwd=outputs)
+
+            def export() -> Path | str:
+                # Runs as the job UID: it parses the untrusted PDF. It reads the
+                # verified copies and writes into the job workdir; only the
+                # finished file is copied out.
+                result = outputs / f"{job.stem}_ko.hwpx"
+                result.unlink(missing_ok=True)
+                built = space.work / result.name
+                error = self._export_hwpx(
+                    job, verified, space.work / local.pdf_path, built
+                )
+                sweep()
+                if isinstance(error, str):
+                    return error
+                isolation.collect(space, job.stem, ("_ko.hwpx",))
+                if not result.exists():
+                    return "HWPX 파일을 보관하지 못했습니다."
+                return result
+
+            self._deliver(job, report, verified, export)
         finally:
             isolation.discard(space)
 
@@ -478,8 +510,48 @@ class ClaudeRunner:
             return None
         return report
 
-    def _deliver(self, job: Job, report: str, place: _Place) -> None:
-        """Send ``<stem>_ko.txt`` only if ``verify`` passes (golden principle 5)."""
+    def _export_hwpx(
+        self, job: Job, place: _Place, pdf: Path, output: Path
+    ) -> Path | str:
+        """Build ``output`` from the verified text; return it, or why it failed."""
+        source, target = f"{job.stem}_en.txt", f"{job.stem}_ko.txt"
+        # Never send a file left by Claude or an earlier run as this export.
+        output.unlink(missing_ok=True)
+        argv = [sys.executable, "-P", "-m", "src.main", "hwpx"]
+        argv += [str(pdf), source, target, "-o", str(output), "--force"]
+        tables = f"{job.stem}_tables_ko.json"
+        if (place.cwd / tables).is_file():
+            argv += ["--tables", tables]
+        try:
+            export = self._run(
+                argv,
+                cwd=place.cwd,
+                input="",
+                capture_output=True,
+                text=True,
+                timeout=EXPORT_TIMEOUT_SECONDS,
+                env={**place.env, "COLUMNS": "200"},
+                check=False,
+                **place.ids,
+            )
+        except (subprocess.TimeoutExpired, OSError) as exc:
+            return f"hwpx를 실행하지 못했습니다: {exc}"
+        if export.returncode != 0 or not output.is_file():
+            return _clip((export.stdout or "") + (export.stderr or ""), 3000)
+        return output
+
+    def _deliver(
+        self,
+        job: Job,
+        report: str,
+        place: _Place,
+        export: Callable[[], Path | str],
+    ) -> None:
+        """Send the translation only if ``verify`` passes (golden principle 5).
+
+        The HWPX export runs only on verified text; when it fails, the verified
+        ``<stem>_ko.txt`` goes out instead with the reason.
+        """
         source, target = f"{job.stem}_en.txt", f"{job.stem}_ko.txt"
         translation = place.cwd / target
         if not translation.exists():
@@ -508,25 +580,31 @@ class ClaudeRunner:
                 + _clip(output, 3000),
             )
             return
-        if translation.stat().st_size > MAX_UPLOAD_BYTES:
+        exported = export()
+        document = exported if isinstance(exported, Path) else translation
+        if isinstance(exported, str):
+            logger.warning("작업 %s: HWPX 변환 실패: %s", job.job_id, exported[:200])
+        if document.stat().st_size > MAX_UPLOAD_BYTES:
             self._fail(
                 job,
                 f"번역본이 50 MB를 넘어 Telegram으로 보낼 수 없습니다. "
-                f"서버의 {translation}을(를) 확인하세요.",
+                f"서버의 {document}을(를) 확인하세요.",
             )
             return
         try:
             self._notifier.send_document(
-                job.chat_id, translation, f"{job.file_name} 번역본"
+                job.chat_id, document, f"{job.file_name} 번역본"
             )
         except Exception as exc:
             logger.exception("작업 %s: 번역본 전송 실패", job.job_id)
             self._fail(
                 job,
                 f"번역은 끝났지만 번역본을 Telegram으로 보내지 못했습니다({exc}). "
-                f"서버의 {translation}을(를) 확인하세요.",
+                f"서버의 {document}을(를) 확인하세요.",
             )
             return
+        if isinstance(exported, str):
+            self._send(job, HWPX_FALLBACK + exported)
         suggestions = [line.strip() for line in report.splitlines() if "→" in line]
         if suggestions:
             self._send(job, SUGGESTIONS + "\n".join(suggestions))
