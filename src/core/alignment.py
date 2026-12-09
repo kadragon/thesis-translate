@@ -231,11 +231,17 @@ def find_term_shadows(paths: list[Path]) -> list[TermShadow]:
     return shadows
 
 
+# A parenthetical citation such as "(UNESCO Institute for Lifelong Learning, 2022)"
+# names an author or body, which stays in its original language.
+_CITATION = re.compile(r"\([^()]*\b(?:19|20)\d{2}[a-z]?\b[^()]*\)")
+
+
 def find_term_violations(
     source: list[str], translation: list[str], terms: list[dict[str, str]]
 ) -> list[str]:
     """Return blocks whose source uses a term but whose translation lacks its
-    fixed Korean rendering. Plural ``-s``/``-es`` forms count as the term.
+    fixed Korean rendering. Plural ``-s``/``-es`` forms count as the term;
+    terms inside a parenthetical citation are skipped.
 
     Assumes the two block lists are already aligned.
     """
@@ -256,7 +262,8 @@ def find_term_violations(
             f"{label} #{index}: {entry['term']} → {entry['translation']} 없음: "
             f"{src[:60]}"
             for pattern, entry in patterns
-            if pattern.search(src) and entry["translation"] not in dst
+            if pattern.search(_CITATION.sub(" ", src))
+            and entry["translation"] not in dst
         )
     return found
 
