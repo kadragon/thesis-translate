@@ -141,7 +141,8 @@ def test_child_env_points_home_tmp_and_caches_into_the_job(tmp_path):
 
 
 def _outputs(space, stem="Lacy 2022"):
-    for suffix in ("_en.txt", "_ko.txt", "_terms.json", "_review.md"):
+    suffixes = ("_en.txt", "_ko.txt", "_terms.json", "_review.md", "_tables_ko.json")
+    for suffix in suffixes:
         (space.work / f"{stem}{suffix}").write_text(suffix, encoding="utf-8")
 
 
@@ -158,10 +159,22 @@ def test_collect_copies_regular_outputs_into_outputs_stem_dir(tmp_path):
         "Lacy 2022_en.txt",
         "Lacy 2022_ko.txt",
         "Lacy 2022_review.md",
+        "Lacy 2022_tables_ko.json",
         "Lacy 2022_terms.json",
     ]
     assert (out / "Lacy 2022_ko.txt").read_text(encoding="utf-8") == "_ko.txt"
     assert not any(p.is_symlink() for p in out.iterdir())
+
+
+def test_collect_can_copy_only_the_named_suffixes(tmp_path):
+    iso, _ = _isolation(tmp_path)
+    space = iso.prepare(_job(tmp_path))
+    _outputs(space)
+    (space.work / "Lacy 2022_ko.hwpx").write_bytes(b"PK")
+
+    out = iso.collect(space, "Lacy 2022", ("_ko.hwpx",))
+
+    assert [p.name for p in out.iterdir()] == ["Lacy 2022_ko.hwpx"]
 
 
 def test_collect_skips_symlinked_outputs(tmp_path):

@@ -25,8 +25,8 @@
    `CLAUDE_CODE_OAUTH_TOKEN` live in `.env` (gitignored) or the host's secret store, never in
    code, logs, or Telegram replies. Enforced: `.gitignore`, `.claude/settings.json` deny.
 5. **One source block → one translated block, `p.N` lines untouched.** Enforced:
-   `thesis-translate verify` (exit 1 on mismatch); the bot sends `_ko.txt` only after verify
-   passes (`tests/test_bot_runner.py::test_failed_verify_sends_no_document`).
+   `thesis-translate verify` (exit 1 on mismatch); the bot exports and sends `_ko.hwpx`
+   (`_ko.txt` if the export fails) only after verify passes (`tests/test_bot_runner.py::test_failed_verify_sends_no_document`).
 
 ## Working with Existing Code
 
@@ -59,6 +59,9 @@ Updates (newest first, keep ~5).
 
 ## Updates
 
+- 2026-12-09: The Telegram bot replies with `<stem>_ko.hwpx`, exported by the bot from the
+  verified text (Claude prepares `<stem>_tables_ko.json` but does not export); a failed
+  export falls back to `_ko.txt` with the reason.
 - 2026-12-09: HWPX export uses academic table rules (open sides, heavy top/bottom, shaded
   header with a double rule), 11pt centered captions, 160% body spacing, and no running
   header; `hwpx --force` replaces output; empty pages get no marker. `verify` skips terms

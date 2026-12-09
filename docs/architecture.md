@@ -39,7 +39,10 @@ Telegram ──long poll──▶ src/bot (receive, allowlist, queue)
           claude -p "<translate-paper request>" --allowedTools …
                            │ runs extract → … → verify → format
                            ▼
-          <stem>_ko.txt (+ _dual.txt) ──sendDocument──▶ same chat
+          bot: verify → hwpx export (fallback: <stem>_ko.txt)
+                           │
+                           ▼
+          <stem>_ko.hwpx ──sendDocument──▶ same chat
 ```
 
 - **Transport**: long polling (`getUpdates`); no public endpoint or webhook needed.
@@ -96,9 +99,14 @@ Telegram ──long poll──▶ src/bot (receive, allowlist, queue)
 - **Content check**: after download the file must carry `%PDF-` in its first 1024 bytes;
   otherwise it is deleted and the user told.
 - **Result gate** (`ClaudeRunner._deliver`): after Claude exits 0, require `<stem>_ko.txt`,
-  run `python -m src.main verify` in the workdir, and only on exit 0 upload it with
-  `sendDocument` (multipart, 50 MB cap), then send the `term → 번역어` lines of Claude's final
-  message as glossary suggestions (the prompt skips the step-8 report), nothing when there are none. Any failure sends a
+  run `python -m src.main verify` in the workdir, and only on exit 0 run
+  `python -m src.main hwpx` on the verified text (with `<stem>_tables_ko.json` when Claude
+  wrote one; root mode: as the job UID, output built in the job workdir and copied out
+  alone) and upload `<stem>_ko.hwpx` with `sendDocument`. If the export fails, upload the
+  verified `<stem>_ko.txt` and send the reason; a `_ko.hwpx` left by Claude or an earlier
+  run is deleted first, never sent. Uploads are multipart with a 50 MB cap; then the
+  `term → 번역어` lines of Claude's final message follow as glossary suggestions (the
+  prompt skips the step-8 report), nothing when there are none. A failed `verify` sends a
   Korean reason and no document (golden principle 5).
 - **Scans**: `extract` refuses image-only PDFs; relay that message — OCR is out of scope.
 - **Glossary over Telegram** (`src/bot/glossary.py`): text from an allowlisted chat made of
