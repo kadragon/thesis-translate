@@ -25,16 +25,19 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 
-def _publish(path: Path, content: bytes) -> None:
+def _publish(path: Path, content: bytes, *, replace: bool = False) -> None:
     """Publish a full result atomically, even if two exports target the same path."""
     with NamedTemporaryFile(dir=path.parent, delete=False) as temporary:
         scratch = Path(temporary.name)
         try:
             temporary.write(content)
             temporary.close()
-            os.link(scratch, path)
+            if replace:
+                scratch.replace(path)
+            else:
+                os.link(scratch, path)
         finally:
-            scratch.unlink()
+            scratch.unlink(missing_ok=True)
 
 
 def _read_translated_tables(
@@ -138,7 +141,7 @@ def _export(args: argparse.Namespace) -> int:
             tables,
             args.translated_on or date.today(),
         )
-        _publish(output, document)
+        _publish(output, document, replace=args.force)
     except FileExistsError:
         logger.error("파일이 이미 있습니다. 다른 출력 경로를 지정하세요. %s", output)  # noqa: TRY400
         return 1
@@ -201,6 +204,7 @@ def add_commands(sub: argparse._SubParsersAction) -> None:
     export.add_argument(
         "-o", "--output", type=Path, help="기본값은 번역문과 같은 이름의 .hwpx"
     )
+    export.add_argument("--force", action="store_true", help="기존 파일 덮어쓰기")
     export.set_defaults(handler=_export)
 
     tables = sub.add_parser("hwpx-tables", help="PDF 표에서 셀·제목·주를 JSON으로 추출")

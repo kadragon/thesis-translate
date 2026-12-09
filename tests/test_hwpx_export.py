@@ -313,6 +313,29 @@ def test_export_refuses_to_replace_existing_output(
     assert output.read_bytes() == b"existing"
 
 
+def test_export_force_replaces_existing_output(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    output = korean.with_suffix(".hwpx")
+    output.write_bytes(b"existing")
+    assert main(["hwpx", str(pdf), str(source), str(korean), "--force"]) == 0
+    assert output.read_bytes().startswith(b"PK")
+
+
+def test_page_without_content_gets_no_marker(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text("p.451\n" + source.read_text(encoding="utf-8"), encoding="utf-8")
+    korean.write_text("p.451\n" + korean.read_text(encoding="utf-8"), encoding="utf-8")
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "[p.451]" not in texts
+    assert "[p.452]" in texts
+
+
 def test_reference_boundaries_preserve_toc_and_translated_appendix(
     inputs: tuple[Path, Path, Path],
 ) -> None:

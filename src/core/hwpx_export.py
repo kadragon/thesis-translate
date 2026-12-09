@@ -603,6 +603,13 @@ def build_hwpx(
     )
     if title_index is not None:
         blocks = blocks[:title_index] + blocks[title_index + 1 :]
+    # A page left empty by cleanup (a cover sheet) would print a bare marker.
+    blocks = [
+        block
+        for i, block in enumerate(blocks)
+        if not PAGE_MARKER.fullmatch(block[0])
+        or (i + 1 < len(blocks) and not PAGE_MARKER.fullmatch(blocks[i + 1][0]))
+    ]
     visible = list(_main_blocks(blocks, paper))
     _body(export, paper, visible, tables, annotations)
     for citation in citations:
