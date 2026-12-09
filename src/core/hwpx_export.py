@@ -31,7 +31,6 @@ if TYPE_CHECKING:
 
     from src.core.paper_pdf import PaperPDF
 
-_HEADER_TITLE_LIMIT = 38
 _BOX_SIDE_MARGIN = 500
 _BOX_VERTICAL_MARGIN = 340
 _WIDE_CHARACTERS = {"F", "W"}
@@ -126,16 +125,16 @@ class _Style:
 
 _STYLE_SPECS = {
     "title": _Style("논문 제목", 15, "CENTER", bold=True, after=800, keep=True),
-    "body": _Style("논문 본문", 12, "JUSTIFY", spacing=200, indent=1200, after=400),
-    "front": _Style("논문 초록·키워드", 12, "JUSTIFY", spacing=200, after=400),
+    "body": _Style("논문 본문", 12, "JUSTIFY", spacing=160, indent=1200, after=400),
+    "front": _Style("논문 초록·키워드", 12, "JUSTIFY", spacing=160, after=400),
     "abstract": _Style("초록 제목", 12, bold=True, before=800, after=400, keep=True),
     "page": _Style(
         "원문 쪽 번호", 9, color="#666666", before=300, after=300, keep=True
     ),
     "meta": _Style("서지 정보", 9, after=80),
-    "table": _Style("표 내용", 9, spacing=140),
-    "table_header": _Style("표 머리행", 9, bold=True, spacing=140),
-    "caption": _Style("표 제목", 10, bold=True, before=500, keep=True),
+    "table": _Style("표 내용", 9, "CENTER", spacing=140),
+    "table_header": _Style("표 머리행", 9, "CENTER", bold=True, spacing=140),
+    "caption": _Style("표 제목", 11, "CENTER", bold=True, before=500, keep=True),
     "note": _Style("표 주", 9, color="#444444", after=500),
     "reference": _Style("참고문헌 항목", 10, indent=-1000, left=1000, after=250),
     "source": _Style("출처", 10, before=600, after=250),
@@ -243,7 +242,6 @@ class _Document:
             title=title, creator=bibliography.authors or None
         )
         self._bibliography(bibliography, translated_on)
-        self.document.page.set_header(text=_running_title(bibliography, title))
         self.document.page.set_page_number(control=False)
 
     def _apply(self, paragraph: HwpxOxmlParagraph, role: str) -> None:
@@ -326,6 +324,33 @@ class _Document:
                     else char,
                 )
 
+    def _rule(
+        self,
+        rows: tuple[int, int, int] | None,
+        cols: tuple[int, int, int] | None,
+        header: bool,
+    ) -> str:
+        """Academic rules: open sides, heavy top and bottom, double header rule."""
+        thin: dict[str, object] = {"type": "SOLID", "width_mm": 0.12}
+        heavy: dict[str, object] = {"type": "SOLID", "width_mm": 0.4}
+        double: dict[str, object] = {"type": "DOUBLE_SLIM", "width_mm": 0.5}
+        if rows is None or cols is None:
+            sides = {"left": None, "right": None, "top": heavy, "bottom": heavy}
+        else:
+            first_row, end_row, last_row = rows
+            first_col, end_col, last_col = cols
+            sides = {
+                "left": None if first_col == 0 else thin,
+                "right": None if end_col == last_col else thin,
+                "top": heavy if first_row == 0 else double if first_row == 1 else thin,
+                "bottom": double if header else heavy if end_row == last_row else thin,
+            }
+        return self.document.styles.ensure_border_fill(
+            border_color="#000000",
+            sides=sides,
+            fill_color="#D9D9D9" if header else None,
+        )
+
     def table(self, table: PaperTable, original: PaperTable, terms: _TermNotes) -> None:
         caption = f"표 {table.number}" + (f". {table.caption}" if table.caption else "")
         self.paragraph(caption, "caption")
@@ -333,16 +358,19 @@ class _Document:
             len(table.rows),
             len(table.rows[0]),
             width=self.width,
-            border_fill_id_ref=self.border,
+            border_fill_id_ref=self._rule(None, None, False),
             treat_as_char=False,
             page_split="CELL",
             header_rows=1,
         )
         if original.widths:
             native.set_column_widths(original.widths)
-        native.set_in_margins(left=250, right=250, top=180, bottom=180)
+        native.set_in_margins(left=510, right=510, top=141, bottom=141)
+        ends = {}
         for first_row, first_col, last_row, last_col in original.spans:
             native.merge_cells(first_row, first_col, last_row, last_col)
+            ends[first_row, first_col] = (last_row, last_col)
+        last_row_index, last_col_index = len(table.rows) - 1, len(table.rows[0]) - 1
         for row_index, (row, originals) in enumerate(
             zip(table.rows, original.rows, strict=True)
         ):
@@ -353,7 +381,14 @@ class _Document:
                 if cell_text is None:
                     continue
                 cell = native.cell(row_index, col_index)
-                cell.border_fill_id_ref = self.border if row_index else self.shaded
+                end_row, end_col = ends.get(
+                    (row_index, col_index), (row_index, col_index)
+                )
+                cell.border_fill_id_ref = self._rule(
+                    (row_index, end_row, last_row_index),
+                    (col_index, end_col, last_col_index),
+                    header=row_index == 0,
+                )
                 p = cell.paragraphs[0]
                 self._apply(p, role)
                 self._runs(p, role, terms.runs(source_text or "", cell_text))
@@ -363,21 +398,6 @@ class _Document:
                 "note",
                 terms.runs(original.note, f"주. {table.note}"),
             )
-
-
-def _running_title(bibliography: Bibliography, title: str) -> str:
-    authors = re.split(r"\s*;\s*|\s+(?:and|&)\s+", bibliography.authors)
-    if len(authors) == 1 and "," in authors[0]:
-        names = [name.strip() for name in authors[0].split(",")]
-        if all(len(name.split()) > 1 for name in names):
-            authors = names
-    author_year = authors[0] + (" 외" if len(authors) > 1 else "")
-    if bibliography.year:
-        author_year += f"({bibliography.year})" if author_year else bibliography.year
-    short = title.split(":", 1)[0]
-    if len(short) > _HEADER_TITLE_LIMIT:
-        short = short[:_HEADER_TITLE_LIMIT].rsplit(" ", 1)[0] + "…"
-    return ", ".join(filter(None, (author_year, short)))
 
 
 def _front_info(
