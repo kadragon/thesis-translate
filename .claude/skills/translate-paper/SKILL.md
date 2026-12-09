@@ -84,6 +84,12 @@ glossary format `[{"term": "...", "translation": "..."}]`:
 If `glossary.json` does not exist, the term table alone is used; say so in the
 report.
 
+When the body is not in English (e.g. a Spanish chapter with an English abstract),
+translate from the source language and write term-table `term`s in that language,
+since `verify` matches them against the source text; add the English form as a
+separate entry when the abstract uses it. Say in the report which language the body
+was in.
+
 ## 4. Translate into `<stem>_ko.txt`
 
 Translate block by block — exactly one output block per input block, same order,
@@ -117,6 +123,12 @@ For long papers, write a few pages at a time (append) with the same structure.
 3. Concatenate the parts in page order, then check each seam: the paragraph before
    and after every boundary appears exactly once (grep a phrase from each).
 4. Parenthesized first-use English may repeat once per part; that is acceptable.
+5. Brief every worker with the same fixed wording for recurring lines (table notes,
+   caption prefixes) and these rules: never add, drop, or reword content to make
+   `verify` pass (a term inside a proper name is an expected warning, not a fix);
+   no parenthesized source terms inside headings.
+6. After concatenating, diff recurring lines across parts (table notes, glossed
+   headings) and unify them before the review.
 
 ## 5. Verify structure and preserved content
 
@@ -195,8 +207,10 @@ level cannot be read from the PDF, prefix it with `#`, `##`, or `###` in both fi
 uv run thesis-translate hwpx-tables "<paper.pdf>" -o "<stem>_tables.json"
 ```
 
-Copy the JSON to `<stem>_tables_ko.json` and translate the cell strings and notes
-yourself with the same terms as the body. Preserve table IDs, dimensions, merged
+Copy the JSON to `<stem>_tables_ko.json` and translate the cell strings yourself
+with the same terms as the body. The JSON `caption` and `note` are used only for a
+table whose caption or note block is missing from the aligned text; otherwise the
+aligned text wins, so translate them only in that case. Preserve table IDs, dimensions, merged
 cell placeholders (`null`), and numbers. Compare the extracted rows with the PDF.
 For a captioned table whose borders were not detected, add its rectangular grid
 under the table number in the JSON. Use empty strings in genuinely empty cells.
@@ -204,8 +218,12 @@ Check the translated cells against the source as part of the accuracy review.
 
 ```bash
 uv run thesis-translate hwpx "<paper.pdf>" "<stem>_en.txt" "<stem>_ko.txt" \
-  --tables "<stem>_tables_ko.json"
+  --tables "<stem>_tables_ko.json" [--force]
 ```
+
+`--force` replaces an existing `.hwpx` (re-export after edits). A page whose blocks
+were all removed in step 2 (a cover sheet) is skipped in the HWPX, so leave its
+`p.N` line in place.
 
 The exporter reads the paper's glossary and original references. Include the HWPX
 path in the delivery report. Report any table cells that remain in the source

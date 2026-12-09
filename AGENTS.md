@@ -59,6 +59,10 @@ Updates (newest first, keep ~5).
 
 ## Updates
 
+- 2026-12-09: HWPX export uses academic table rules (open sides, heavy top/bottom, shaded
+  header with a double rule), 11pt centered captions, 160% body spacing, and no running
+  header; `hwpx --force` replaces output; empty pages get no marker. `verify` skips terms
+  inside parenthetical citations.
 - 2026-11-16: `terms-check` with no files checks verify's term files: `--source SRC` adds
   `<stem>_terms.json` to the glossary (`THESIS_TRANSLATE_GLOSSARY` honored); missing defaults skipped.
 - 2026-11-15: `terms-check FILE...` lists entries `load_terms` drops (same term, case-insensitive):
@@ -67,5 +71,3 @@ Updates (newest first, keep ~5).
   3rd in a row, or at once for a 4xx.
 - 2026-11-12: Non-isolated (non-root) jobs also get a per-job `glossary.json` snapshot taken
   under `Glossary.lock`; `THESIS_TRANSLATE_GLOSSARY` points claude and `verify` at it.
-- 2026-11-11: Glossary commands addressed to another bot (`/cmd@other`) are dropped; jobs
-  get a locked snapshot of `glossary.json` instead of a link to the live file.
