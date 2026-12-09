@@ -188,7 +188,7 @@ def test_exports_formatted_translation_with_real_table(
     ]
     body_style = styles[term.attrib["paraPrIDRef"]]
     assert float(_find(body_style, ".//{*}intent").attrib["value"]) > 0
-    assert _find(body_style, ".//{*}lineSpacing").attrib["value"] == "200"
+    assert _find(body_style, ".//{*}lineSpacing").attrib["value"] == "160"
     assert "(unlearning)" not in _text(paras["언러닝은 계속된다."])
     reference = paras["Example, J. (2020). Learning to learn. Example Press."]
     assert (
@@ -212,11 +212,16 @@ def test_exports_formatted_translation_with_real_table(
     ):
         assert value in text
     assert section.find(".//{*}footer//{*}autoNum[@numType='PAGE']") is not None
-    assert "Example(2025)" in _text(_find(section, ".//{*}header"))
-    _assert_native_tables(section, styles)
+    assert section.find(".//{*}header") is None
+    _assert_native_tables(header, section, styles, chars)
 
 
-def _assert_native_tables(section: ET.Element, styles: dict[str, ET.Element]) -> None:
+def _assert_native_tables(
+    header: ET.Element,
+    section: ET.Element,
+    styles: dict[str, ET.Element],
+    chars: dict[str, ET.Element],
+) -> None:
     native_tables = section.findall(".//{*}tbl")
     bibliography_box, table = native_tables
     bibliography_box_height = int(
@@ -243,7 +248,38 @@ def _assert_native_tables(section: ET.Element, styles: dict[str, ET.Element]) ->
     assert _text(caption) == "표 1. 학습 계획"
     caption_style = styles[caption.attrib["paraPrIDRef"]]
     assert _find(caption_style, "{*}breakSetting").get("keepWithNext") == "1"
+    assert _find(caption_style, "{*}align").get("horizontal") == "CENTER"
+    caption_char = chars[_find(caption, "{*}run").attrib["charPrIDRef"]]
+    assert caption_char.attrib["height"] == "1100"
+    assert caption_char.find("{*}bold") is not None
+    _assert_academic_borders(header, table, styles)
     assert _text(body[anchor + 1]) == "주. 표의 출처."
+
+
+def _assert_academic_borders(
+    header: ET.Element, table: ET.Element, styles: dict[str, ET.Element]
+) -> None:
+    fills = {f.attrib["id"]: f for f in header.findall(".//{*}borderFill")}
+
+    def side(cell: ET.Element, name: str) -> tuple[str | None, str | None]:
+        border = _find(fills[cell.attrib["borderFillIDRef"]], f"{{*}}{name}Border")
+        return border.get("type"), border.get("width")
+
+    head_first, head_last, body_first, body_last = table.findall(".//{*}tc")
+    head_fill = _find(fills[head_first.attrib["borderFillIDRef"]], ".//{*}winBrush")
+    assert head_fill.get("faceColor") == "#D9D9D9"
+    assert side(head_first, "top") == ("SOLID", "0.4 mm")
+    assert side(head_first, "bottom")[0] == "DOUBLE_SLIM"
+    assert side(head_first, "left")[0] == "NONE"
+    assert side(head_last, "right")[0] == "NONE"
+    assert side(head_first, "right") == ("SOLID", "0.12 mm")
+    assert side(body_first, "left")[0] == "NONE"
+    assert side(body_last, "bottom") == ("SOLID", "0.4 mm")
+    assert side(body_last, "right")[0] == "NONE"
+    for cell in (head_first, body_last):
+        paragraph = _find(cell, ".//{*}p")
+        cell_style = styles[paragraph.attrib["paraPrIDRef"]]
+        assert _find(cell_style, "{*}align").get("horizontal") == "CENTER"
 
 
 def test_export_rejects_misalignment_before_creating_a_file(
@@ -275,6 +311,29 @@ def test_export_refuses_to_replace_existing_output(
     output.write_bytes(b"existing")
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
     assert output.read_bytes() == b"existing"
+
+
+def test_export_force_replaces_existing_output(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    output = korean.with_suffix(".hwpx")
+    output.write_bytes(b"existing")
+    assert main(["hwpx", str(pdf), str(source), str(korean), "--force"]) == 0
+    assert output.read_bytes().startswith(b"PK")
+
+
+def test_page_without_content_gets_no_marker(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text("p.451\n" + source.read_text(encoding="utf-8"), encoding="utf-8")
+    korean.write_text("p.451\n" + korean.read_text(encoding="utf-8"), encoding="utf-8")
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "[p.451]" not in texts
+    assert "[p.452]" in texts
 
 
 def test_reference_boundaries_preserve_toc_and_translated_appendix(
@@ -389,23 +448,6 @@ def test_cli_returns_a_readable_error_for_malformed_pdfs(
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
     assert "HWPX 저장 실패" in capsys.readouterr().out
     assert not korean.with_suffix(".hwpx").exists()
-
-
-@pytest.mark.parametrize(
-    ("author", "label"),
-    [
-        ("Example, Jane", "Example, Jane(2025)"),
-        ("A. Example; B. Example", "A. Example 외(2025)"),
-    ],
-)
-def test_running_header_distinguishes_single_and_multiple_authors(
-    inputs: tuple[Path, Path, Path], author: str, label: str
-) -> None:
-    pdf, source, korean = inputs
-    _pdf(pdf, author=author)
-    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
-    _, section = _parts(korean.with_suffix(".hwpx"))
-    assert _text(_find(section, ".//{*}header")).startswith(label)
 
 
 def test_keeps_paper_citation_after_the_last_table_note(

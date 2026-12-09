@@ -145,6 +145,21 @@ def test_find_term_violations_reports_missing_korean_term():
     ]
 
 
+def test_find_term_violations_ignores_terms_inside_parenthetical_citations():
+    terms = [{"term": "lifelong learning", "translation": "평생학습"}]
+    source = [
+        "p.1",
+        "Adults return (UNESCO Institute for Lifelong Learning [UIL], 2022b).",
+        "Lifelong learning matters (UIL, 2022).",
+    ]
+    translation = ["p.1", "성인은 돌아온다(UIL, 2022b).", "중요하다(UIL, 2022)."]
+
+    assert find_term_violations(source, translation, terms) == [
+        "p.1 #2: lifelong learning → 평생학습 없음: "
+        "Lifelong learning matters (UIL, 2022)."
+    ]
+
+
 def test_find_term_violations_matches_plural_but_not_substrings():
     terms = [{"term": "model", "translation": "모델"}]
     source = ["p.1", "Two models.", "A modeling tool."]

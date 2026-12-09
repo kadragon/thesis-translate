@@ -30,7 +30,13 @@ uv run thesis-translate terms-check glossary.json paper_terms.json  # exit 1 on 
 uv run thesis-translate terms-check --source paper_en.txt  # verify's term files; no args: glossary only
 uv run thesis-translate format paper_ko.txt
 uv run thesis-translate dual paper_en.txt paper_ko.txt
+uv run thesis-translate hwpx-tables paper.pdf -o paper_tables.json
+uv run thesis-translate hwpx paper.pdf paper_en.txt paper_ko.txt [--tables t.json] [--force]
 ```
+
+No HWPX renderer ships with the repo, and none is assumed on the host. Tests check the
+OWPML structure; for a visual check, open the file in Hangul (`open paper_ko.hwpx` on
+macOS) and look at tables, heading levels, and the bibliography box.
 
 Full translation procedure: `.claude/skills/translate-paper/SKILL.md`.
 
