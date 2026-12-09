@@ -1,0 +1,7 @@
+# User unit: copy to ~/.config/systemd/user/ (docs/runbook.md).
+[Unit]
+Description=Deploy thesis-translate main when its CI passed
+
+[Service]
+Type=oneshot
+ExecStart=%h/Dev/thesis-translate/scripts/deploy.sh --auto

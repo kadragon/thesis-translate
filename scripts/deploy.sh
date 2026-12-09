@@ -1,27 +1,86 @@
 #!/usr/bin/env bash
-# Manual deploy on the server checkout: pull main, stop the running bot,
-# rebuild the image, start it again. Run from anywhere: scripts/deploy.sh
+# Deploy on the server checkout: update main, rebuild the image while the bot
+# keeps running, wait until no translation job is running, then swap the
+# container.
+#   scripts/deploy.sh          manual deploy of origin/main
+#   scripts/deploy.sh --auto   timer run (deploy/thesis-deploy.timer): deploy
+#                              only a new origin/main whose CI push run passed
+#
+# Wrapped in main() so bash parses the whole file before git rewrites it.
 set -euo pipefail
 
-cd "$(dirname "$0")/.."
+# A job runs up to 4 hours (JOB_TIMEOUT_SECONDS) and more may be queued.
+WAIT_SECONDS="${DEPLOY_WAIT_SECONDS:-18000}"
+POLL_SECONDS=60
 
-# Never deploy over local changes or from another branch.
-test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
-test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }
-test -z "$(git status --porcelain)" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
+job_running() {
+  # The bot gives each running job /jobs/<id> and removes it when the job ends;
+  # queued jobs start right after, so an empty /jobs means an idle bot.
+  [ -n "$(docker compose ps -q --status running thesis-bot)" ] || return 1
+  [ -n "$(docker compose exec -T thesis-bot ls -A /jobs)" ]
+}
 
-git pull --ff-only origin main
+ci_passed() {
+  local conclusion
+  conclusion=$(gh run list --commit "$1" --workflow ci.yml --event push \
+    --json conclusion --jq '.[0].conclusion // ""')
+  [ "$conclusion" = success ]
+}
 
-# Compose bind-mounts glossary.json; a missing source would be created as a directory.
-# Jobs read it as their own UID: readable by all, writable only by its owner.
-test -f glossary.json || echo '[]' > glossary.json
-chmod 0644 glossary.json
+main() {
+  cd "$(dirname "$0")/.."
+  local auto=false
+  [ "${1:-}" = --auto ] && auto=true
 
-# Only one bot may poll the token: also remove the pre-Compose `docker run` container.
-docker rm -f thesis-bot 2>/dev/null || true
-docker compose down
+  # Never deploy over local changes or from another branch.
+  test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
+  test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }
+  test -z "$(git status --porcelain)" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
 
-docker compose build
-docker compose up -d
-docker compose ps
-echo "배포 완료: $(git rev-parse --short HEAD). 로그: docker compose logs -f thesis-bot"
+  git fetch --quiet origin main
+  local target
+  target=$(git rev-parse origin/main)
+  if $auto; then
+    # Each case below exits 0; the next timer run tries again.
+    if [ "$target" = "$(git rev-parse HEAD)" ]; then
+      exit 0
+    fi
+    if ! ci_passed "$target"; then
+      echo "CI가 아직 통과하지 않아 배포를 미룹니다: ${target:0:7}"
+      exit 0
+    fi
+    if job_running; then
+      echo "번역 작업이 진행 중이라 배포를 미룹니다: ${target:0:7}"
+      exit 0
+    fi
+  fi
+  git merge --ff-only "$target"
+
+  # Compose bind-mounts glossary.json; a missing source would be created as a directory.
+  # Jobs read it as their own UID: readable by all, writable only by its owner.
+  test -f glossary.json || echo '[]' > glossary.json
+  chmod 0644 glossary.json
+
+  # The running bot keeps serving while the new image builds.
+  docker compose build
+
+  # A restart drops the running job, the in-memory queue, and outputs/.
+  local waited=0
+  while job_running; do
+    if [ "$waited" -ge "$WAIT_SECONDS" ]; then
+      echo "번역 작업이 $((WAIT_SECONDS / 60))분 넘게 이어져 배포를 미룹니다." >&2
+      exit 1
+    fi
+    echo "번역 작업이 진행 중이라 기다립니다 ($((waited / 60))분 경과)."
+    sleep "$POLL_SECONDS"
+    waited=$((waited + POLL_SECONDS))
+  done
+
+  # Only one bot may poll the token: also remove the pre-Compose `docker run` container.
+  docker rm -f thesis-bot 2>/dev/null || true
+  docker compose up -d --no-build
+  docker compose ps
+  echo "배포 완료: $(git rev-parse --short HEAD). 로그: docker compose logs -f thesis-bot"
+}
+
+main "$@"

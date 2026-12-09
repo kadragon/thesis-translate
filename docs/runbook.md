@@ -66,11 +66,31 @@ and deliberately sets no `init` (see below). Every redeploy recreates the contai
 discards anything a job wrote, since outputs live only in the container (they reach the
 user via Telegram; `docker compose cp thesis-bot:/app/outputs/<stem>/ .` first if needed).
 
-Deployment is manual: run `scripts/deploy.sh` on the server checkout. It refuses to run
-off `main`, with local changes, or without `.env`; then pulls `main`, stops the bot
-(`docker compose down`, plus the pre-Compose `thesis-bot` container if present — only one
-bot may poll a token), rebuilds, and starts it. The bot is down for the whole build. Then
-check `docker compose logs --tail=100 thesis-bot` and send the bot a message.
+Deployment is pull-based: a user systemd timer on the bot's server
+(`deploy/thesis-deploy.timer`, every 5 min) runs `scripts/deploy.sh --auto`. No
+self-hosted runner: this repo is public, and a fork PR could point a workflow at one. An
+auto run deploys only when `origin/main` is ahead of the checkout, CI's push run for that
+commit (`gh run list`, needs `gh auth` on the server) concluded `success`, and no
+translation job is running; otherwise it exits 0 and the next run tries again. Run
+`scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
+refuses to run off `main`, with local changes, or without `.env`; fast-forwards `main`;
+builds the image while the old bot keeps serving; then waits while `/jobs` in the
+container is non-empty (a job is running; queued jobs follow at once) — polling every
+minute, failing after `DEPLOY_WAIT_SECONDS` (default 5 h) — and only then removes the
+pre-Compose `thesis-bot` container if present (only one bot may poll a token) and
+recreates the service. A job that arrives in the seconds between the last check and the
+swap is still lost. Check `journalctl --user -u thesis-deploy -n 50` and
+`docker compose logs --tail=100 thesis-bot` after a deploy.
+
+Timer setup (once, as the checkout owner; needs lingering, `loginctl enable-linger`):
+
+```bash
+cp deploy/thesis-deploy.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now thesis-deploy.timer
+```
+
+The unit assumes the checkout at `~/Dev/thesis-translate`; edit `ExecStart` otherwise.
 
 What the image guarantees:
 
