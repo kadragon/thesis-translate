@@ -12,6 +12,8 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from src.core.paper_pdf import TABLE_CAPTION, TABLE_NOTE
+
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
@@ -37,6 +39,8 @@ def extract_pdf_text(
     pdf_path: str,
     first_pdf_page: int = 1,
     tables: Mapping[int, list[Box]] | None = None,
+    *,
+    clean: bool = True,
 ) -> str:
     """Return the PDF text with blank lines between paragraphs and form feeds
     between pages.
@@ -48,7 +52,7 @@ def extract_pdf_text(
 
     ``first_pdf_page`` skips leading PDF pages such as a download cover sheet.
     ``tables`` maps a 0-based extracted page to table grid boxes whose text is
-    dropped (see ``layout_to_text``).
+    dropped (see ``layout_to_text``); ``clean=False`` keeps every line.
     """
     if not Path(pdf_path).is_file():
         msg = f"PDF file not found: {pdf_path}"
@@ -72,7 +76,7 @@ def extract_pdf_text(
     except FileNotFoundError as exc:
         msg = "pdftotext not found; install poppler (e.g. `brew install poppler`)"
         raise RuntimeError(msg) from exc
-    return layout_to_text(result.stdout, tables)
+    return layout_to_text(result.stdout, tables, clean=clean)
 
 
 @dataclass(frozen=True)
@@ -159,7 +163,13 @@ def _at_edge(line: _Line, height: float) -> bool:
 
 
 def _furniture_key(text: str) -> str:
-    """Letters only, so page numbers in a running header do not matter."""
+    """Letters only, so page numbers in a running header do not matter.
+
+    Table captions and notes are never furniture (``Table 1.`` and ``Table 2.``
+    would share a key).
+    """
+    if TABLE_CAPTION.match(text) or TABLE_NOTE.match(text):
+        return ""
     return "".join(char for char in text.casefold() if char.isalpha())
 
 
@@ -178,13 +188,16 @@ def _page_text(blocks: list[list[_Line]]) -> str:
     return "\n\n".join(paragraphs)
 
 
-def layout_to_text(xhtml: str, tables: Mapping[int, list[Box]] | None = None) -> str:
+def layout_to_text(
+    xhtml: str, tables: Mapping[int, list[Box]] | None = None, *, clean: bool = True
+) -> str:
     """Convert ``pdftotext -bbox-layout`` output into blank-line paragraphs.
 
     Pages are separated (and terminated) by form feeds, matching plain pdftotext.
     Dropped before paragraphs form: lines at the top or bottom edge whose letters
-    repeat at an edge of another page (running title, DOI footer), even inside a
-    body block, and lines inside ``tables`` (0-based page index -> grid boxes).
+    repeat at an edge of at least a third of the pages (two at least; running
+    title, DOI footer), even inside a body block, and lines inside ``tables``
+    (0-based page index -> grid boxes).
     """
     if not xhtml.strip():
         return ""
@@ -203,10 +216,15 @@ def layout_to_text(xhtml: str, tables: Mapping[int, list[Box]] | None = None) ->
         }
         if key
     )
-    furniture = {key for key, count in edge_pages.items() if count > 1}
+    # Running headers alternate between odd and even pages; a short closing line
+    # ("students.") that happens to sit at the edge of two pages is not furniture.
+    least = max(2, -(-len(pages) // 3))
+    furniture = {key for key, count in edge_pages.items() if count >= least}
     tables = tables or {}
 
     def keep(line: _Line, index: int) -> bool:
+        if not clean:
+            return True
         if _at_edge(line, heights[index]) and _furniture_key(line.text) in furniture:
             return False
         return not _in_box(line, tables.get(index, ()))

@@ -10,9 +10,6 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
 
-from pdfminer.pdfexceptions import PDFException, PSException
-from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
-
 from src.core.alignment import (
     find_figure_ref_mismatches,
     find_length_outliers,
@@ -84,14 +81,7 @@ def _table_boxes(pdf: str, first_pdf_page: int) -> dict[int, list[Box]]:
         return {}
     try:
         paper = read_paper_pdf(Path(pdf))
-    except (
-        OSError,
-        ValueError,
-        PDFException,
-        PSException,
-        PdfminerException,
-        MalformedPDFException,
-    ) as exc:
+    except Exception as exc:  # an optional pre-pass: any failure skips it
         logger.warning("표 위치를 읽지 못해 표 셀을 거르지 않습니다: %s", exc)
         return {}
     return {
@@ -101,16 +91,33 @@ def _table_boxes(pdf: str, first_pdf_page: int) -> dict[int, list[Box]]:
     }
 
 
+def _blank_pages(pages: list[str]) -> int:
+    return sum(1 for page in pages if not page.strip())
+
+
 def _extract(args: argparse.Namespace) -> int:
     output = args.output or f"{Path(args.pdf).stem}_en.txt"
     if Path(output).exists() and not args.force:
         logger.error("%s 파일이 이미 있습니다. 덮어쓰려면 --force를 쓰세요.", output)
         return 1
     try:
-        raw = extract_pdf_text(
-            args.pdf,
-            first_pdf_page=args.first_pdf_page,
-            tables=_table_boxes(args.pdf, args.first_pdf_page),
+        pages = split_pages(
+            extract_pdf_text(
+                args.pdf,
+                first_pdf_page=args.first_pdf_page,
+                tables=_table_boxes(args.pdf, args.first_pdf_page),
+            )
+        )
+        # Cleanup can empty a text page (only a table or furniture on it), so a
+        # scan is judged from the unfiltered text layer.
+        layer = (
+            split_pages(
+                extract_pdf_text(
+                    args.pdf, first_pdf_page=args.first_pdf_page, clean=False
+                )
+            )
+            if _blank_pages(pages) * 2 > len(pages)
+            else pages
         )
     except (
         FileNotFoundError,
@@ -123,13 +130,12 @@ def _extract(args: argparse.Namespace) -> int:
         stderr = getattr(exc, "stderr", None)
         logger.error("PDF 추출 실패: %s", stderr.strip() if stderr else exc)  # noqa: TRY400
         return 1
-    pages = split_pages(raw)
-    blank = sum(1 for page in pages if not page.strip())
-    if not pages or blank * 2 > len(pages):
+    blank = _blank_pages(layer)
+    if not layer or blank * 2 > len(layer):
         logger.error(
             "텍스트가 없는 쪽이 %d/%d쪽입니다. 스캔본으로 보이며 OCR이 필요합니다.",
             blank,
-            len(pages),
+            len(layer),
         )
         return 1
     blocks = build_blocks(pages, start_page=args.start_page, compounds=_compounds())

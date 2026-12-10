@@ -519,6 +519,7 @@ def _main_blocks(
         ["" if role else source for source, _, role in placed],
         paper.bibliography.chapter,
         paper.headings,
+        tagged=paper.tagged_headings,
     )
     for (source, text, role), level in zip(placed, levels, strict=True):
         if role:

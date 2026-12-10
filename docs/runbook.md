@@ -76,7 +76,9 @@ translation job is running; otherwise it exits 0 and the next run tries again.
 Whether a commit is deployed is judged from `.git/thesis-deployed-revision`, written only
 after the new container runs: an auto run skips `origin/main` only when that file names
 it and the bot is running, so a failed build, wait timeout, or start retries the same
-commit on the next run (the first run after this file appeared redeploys once). Run
+commit on the next run (the first run after this file appeared redeploys once). A stopped
+or crash-looping bot is redeployed on every run; to keep it down, stop the timer first
+(`systemctl --user stop thesis-deploy.timer`). Run
 `scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
 refuses to run off `main`, with local changes, or without `.env`; fast-forwards `main`;
 builds the image while the old bot keeps serving; then waits while `/jobs` in the

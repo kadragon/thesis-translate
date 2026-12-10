@@ -522,3 +522,28 @@ def test_extract_skips_table_filter_when_pdf_tables_cannot_be_read(tmp_path, cap
     assert code == 0
     ext.assert_called_once_with(str(pdf), first_pdf_page=1, tables={})
     assert "표 위치를 읽지 못해" in caplog.text
+
+
+def test_extract_skips_table_filter_on_unexpected_pdf_errors(tmp_path, caplog):
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF")
+    out = tmp_path / "in.txt"
+
+    with (
+        patch("src.main.configure_logging"),
+        patch("src.main.read_paper_pdf", side_effect=IndexError("no rows")),
+        patch("src.main.extract_pdf_text", return_value="Body."),
+    ):
+        assert main(["extract", str(pdf), "-o", str(out)]) == 0
+    assert "표 위치를 읽지 못해" in caplog.text
+
+
+def test_extract_judges_scans_before_cleanup_empties_table_pages(tmp_path):
+    out = tmp_path / "in.txt"
+
+    def text(*_args, clean=True, **_kwargs):
+        return "Title\f\f\f" if clean else "Title\fRows\fRows\f"
+
+    with patch("src.main.extract_pdf_text", side_effect=text):
+        assert main(["extract", "paper.pdf", "-o", str(out)]) == 0
+    assert out.read_text(encoding="utf-8") == "  p.1\n\n  Title\n\n  p.2\n\n  p.3\n\n"

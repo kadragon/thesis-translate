@@ -122,6 +122,7 @@ class PaperPDF:
     references: list[str] = field(default_factory=list)
     # 1-based page number -> grid boxes of the tables read from that page.
     table_boxes: dict[int, list[Box]] = field(default_factory=dict)
+    tagged_headings: bool = False  # heading levels come from the PDF structure tree
 
 
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:
@@ -269,18 +270,20 @@ def heading_level(text: str, chapter: str, headings: dict[str, int]) -> int:
 
 
 def heading_levels(
-    sources: list[str], chapter: str, headings: dict[str, int]
+    sources: list[str], chapter: str, headings: dict[str, int], *, tagged: bool = False
 ) -> list[int]:
     """``heading_level`` per block, inferring groups when the PDF has one level.
 
     Some books set every section heading in one bold font, so each is detected
     at level 2. Then a detected heading directly followed by another detected
     heading is a group (level 2), and the detected headings after it are its
-    leaves (level 3) until the next level-1 heading. Page markers do not break
+    leaves (level 3) until the next level-1 heading. Inference starts at the
+    first level-1 heading, so a bold title and abstract open no group, and never
+    runs when the PDF tags its headings (``tagged``). Page markers do not break
     adjacency; explicit ``#`` markup and numbered headings keep their levels.
     """
     levels = [heading_level(text, chapter, headings) for text in sources]
-    if set(headings.values()) != {2}:
+    if tagged or set(headings.values()) != {2}:
         return levels
     detected = [
         level == 2  # noqa: PLR2004
@@ -290,10 +293,12 @@ def heading_levels(
         for text, level in zip(sources, levels, strict=True)
     ]
     content = [i for i, text in enumerate(sources) if not _PAGE_MARKER.fullmatch(text)]
-    in_group = False
+    in_section = in_group = False
     for i, following in zip(content, [*content[1:], None], strict=True):
         if levels[i] == 1:
-            in_group = False
+            in_section, in_group = True, False
+        elif not in_section:
+            continue
         elif detected[i] and following is not None and detected[following]:
             in_group = True
         elif detected[i] and in_group:
@@ -360,12 +365,15 @@ def _captioned_tables(
         return
     previous_bottom = page.bbox[1]
     for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
-        _, top, _, bottom = grid.bbox
+        left, top, right, bottom = grid.bbox
+        # A caption in the other column of a two-column page is not this grid's.
         matches = [
             match
             for line, match in captions
             if previous_bottom <= line["top"] < top
             and top - line["bottom"] <= _MAX_CAPTION_GAP
+            and line["x0"] < right
+            and line["x1"] > left
         ]
         previous_bottom = bottom
         if matches:
@@ -566,7 +574,10 @@ def read_paper_pdf(path: Path) -> PaperPDF:
                     and _bold_heading(line)
                 ):
                     paper.headings[text_key(text)] = 2
-        tagged = _tagged_content(pdf, paper.headings)
+        tagged_levels: dict[str, int] = {}
+        tagged = _tagged_content(pdf, tagged_levels)
+        paper.headings.update(tagged_levels)
+        paper.tagged_headings = bool(tagged_levels)
         paper.references = _reference_list(
             pdf, lines_by_page, paper.bibliography, tagged
         )

@@ -543,3 +543,65 @@ def test_extract_drops_table_cells_but_keeps_caption_and_note(tmp_path: Path):
     assert any("Table 1. Learning plan" in block for block in blocks)
     assert any("Note. Source note." in block for block in blocks)
     assert not any("Action" in block or "Step" in block for block in blocks)
+
+
+def test_heading_levels_ignore_front_matter_before_the_first_level_one_heading():
+    names = ("A Bold Title", "Abstract", "Literature Review", "Motivation")
+    headings = {text_key(h): 2 for h in names}
+    sources = [
+        "A Bold Title",
+        "Abstract",
+        "Summary.",
+        "Literature Review",
+        "Motivation",
+        "Body.",
+        "Method",
+    ]
+
+    assert heading_levels(sources, "", headings) == [2, 2, 0, 2, 2, 0, 1]
+
+
+def test_heading_levels_keep_tagged_levels():
+    headings = {text_key("Group"): 2, text_key("Leaf"): 2}
+    sources = ["Introduction", "Group", "Leaf", "Body."]
+
+    assert heading_levels(sources, "", headings, tagged=True) == [1, 2, 2, 0]
+
+
+def _one_page_pdf(path: Path, stream: str) -> None:
+    elements = [
+        b"<< /Type /Catalog /Pages 2 0 R >>",
+        b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+        b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>",
+        f"<< /Length {len(stream)} >>\nstream\n{stream}endstream".encode(),
+    ]
+    pdf = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for index, obj in enumerate(elements, 1):
+        offsets.append(len(pdf))
+        pdf += f"{index} 0 obj\n".encode() + obj + b"\nendobj\n"
+    xref = len(pdf)
+    pdf += f"xref\n0 {len(elements) + 1}\n0000000000 65535 f \n".encode()
+    pdf += b"".join(f"{offset:010} 00000 n \n".encode() for offset in offsets)
+    pdf += f"trailer\n<< /Size {len(elements) + 1} /Root 1 0 R >>\n".encode()
+    pdf += f"startxref\n{xref}\n%%EOF\n".encode()
+    path.write_bytes(pdf)
+
+
+def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    # A caption in the right column above a boxed key-points grid in the left one.
+    _one_page_pdf(
+        pdf,
+        "BT /F1 12 Tf 320 520 Td (Table 1. Results) Tj ET\n"
+        "54 450 220 54 re S\n164 450 m 164 504 l S\n54 477 m 274 477 l S\n"
+        "BT /F1 10 Tf 64 487 Td (Key) Tj ET\nBT /F1 10 Tf 174 487 Td (Point) Tj ET\n"
+        "BT /F1 10 Tf 64 460 Td (One) Tj ET\nBT /F1 10 Tf 174 460 Td (Two) Tj ET\n",
+    )
+
+    paper = read_paper_pdf(pdf)
+
+    assert paper.tables == {}
+    assert paper.table_boxes == {}
