@@ -1,0 +1,140 @@
+"""Regression tests for scripts/deploy.sh with fake docker and gh on PATH."""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "deploy.sh"
+
+FAKE_DOCKER = """#!/usr/bin/env bash
+state="$FAKE_STATE"
+case "$*" in
+  "compose ps -q --status running thesis-bot")
+    [ -f "$state/running" ] && echo container-id; exit 0 ;;
+  "compose exec -T thesis-bot ls -A /jobs") exit 0 ;;
+  "compose build")
+    echo build >> "$state/calls"
+    [ -f "$state/fail_build" ] && exit 1; exit 0 ;;
+  "compose up -d --no-build")
+    echo up >> "$state/calls"; touch "$state/running"; exit 0 ;;
+  *) exit 0 ;;
+esac
+"""
+
+FAKE_GH = """#!/usr/bin/env bash
+echo success
+"""
+
+
+def _git(cwd: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+    ).stdout.strip()
+
+
+@pytest.fixture
+def server(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
+    """A server checkout one commit behind origin/main, plus fake tools."""
+    if shutil.which("git") is None or shutil.which("bash") is None:
+        pytest.skip("git and bash are required")
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.com",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.com",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+    }
+    origin = tmp_path / "origin.git"
+    work = tmp_path / "work"
+    checkout = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", work], check=True)
+    (work / "scripts").mkdir()
+    shutil.copy(SCRIPT, work / "scripts" / "deploy.sh")
+    (work / ".gitignore").write_text(".env\nglossary.json\n", encoding="utf-8")
+    for args in (
+        ("add", "."),
+        ("commit", "-qm", "first"),
+        ("remote", "add", "origin", str(origin)),
+        ("push", "-q", "origin", "main"),
+    ):
+        subprocess.run(["git", *args], cwd=work, check=True, env=env)
+    subprocess.run(["git", "clone", "-q", origin, checkout], check=True, env=env)
+    (checkout / ".env").write_text("", encoding="utf-8")
+    (work / "new.txt").write_text("new", encoding="utf-8")
+    for args in (
+        ("add", "."),
+        ("commit", "-qm", "second"),
+        ("push", "-q", "origin", "main"),
+    ):
+        subprocess.run(["git", *args], cwd=work, check=True, env=env)
+
+    bin_dir = tmp_path / "bin"
+    state = tmp_path / "state"
+    bin_dir.mkdir()
+    state.mkdir()
+    for name, body in (("docker", FAKE_DOCKER), ("gh", FAKE_GH)):
+        tool = bin_dir / name
+        tool.write_text(body, encoding="utf-8")
+        tool.chmod(0o755)
+    env |= {"PATH": f"{bin_dir}{os.pathsep}{env['PATH']}", "FAKE_STATE": str(state)}
+    return checkout, state, env
+
+
+def _deploy(checkout: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["bash", str(checkout / "scripts" / "deploy.sh"), "--auto"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def _calls(state: Path) -> list[str]:
+    calls = state / "calls"
+    return calls.read_text(encoding="utf-8").split() if calls.exists() else []
+
+
+def test_retries_same_commit_after_failed_build(server):
+    checkout, state, env = server
+    (state / "fail_build").touch()
+
+    assert _deploy(checkout, env).returncode != 0
+    assert _calls(state) == ["build"]
+
+    (state / "fail_build").unlink()
+    result = _deploy(checkout, env)
+
+    assert result.returncode == 0, result.stdout
+    assert _calls(state) == ["build", "build", "up"]
+
+
+def test_skips_commit_already_deployed_and_running(server):
+    checkout, state, env = server
+    assert _deploy(checkout, env).returncode == 0
+
+    result = _deploy(checkout, env)
+
+    assert result.returncode == 0
+    assert _calls(state) == ["build", "up"]
+    assert _git(checkout, "rev-parse", "HEAD") == _git(
+        checkout, "rev-parse", "origin/main"
+    )
+
+
+def test_redeploys_recorded_commit_when_bot_is_not_running(server):
+    checkout, state, env = server
+    assert _deploy(checkout, env).returncode == 0
+    (state / "running").unlink()
+
+    result = _deploy(checkout, env)
+
+    assert result.returncode == 0, result.stdout
+    assert _calls(state) == ["build", "up", "build", "up"]

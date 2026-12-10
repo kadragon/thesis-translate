@@ -18,7 +18,7 @@ def test_extract_names_input_after_pdf(tmp_path, monkeypatch):
         code = main(["extract", "/papers/Lacy 2022.pdf", "--start-page", "10"])
 
     assert code == 0
-    ext.assert_called_once_with("/papers/Lacy 2022.pdf", first_pdf_page=1)
+    ext.assert_called_once_with("/papers/Lacy 2022.pdf", first_pdf_page=1, tables={})
     assert (tmp_path / "Lacy 2022_en.txt").read_text(encoding="utf-8") == (
         "  p.10\n\n  Body.\n\n  p.11\n\n  More.\n\n"
     )
@@ -30,7 +30,7 @@ def test_extract_passes_first_pdf_page(tmp_path):
     with patch("src.main.extract_pdf_text", return_value="Body.") as ext:
         main(["extract", "paper.pdf", "--first-pdf-page", "2", "-o", str(out)])
 
-    ext.assert_called_once_with("paper.pdf", first_pdf_page=2)
+    ext.assert_called_once_with("paper.pdf", first_pdf_page=2, tables={})
 
 
 def test_extract_refuses_to_overwrite_existing_input(tmp_path):
@@ -465,3 +465,60 @@ def test_terms_check_names_skipped_defaults(tmp_path, monkeypatch, caplog):
         assert main(["terms-check"]) == 0
     assert "gone.json" in caplog.text
     assert "검사할 용어 파일이 없습니다" in caplog.text
+
+
+def test_polish_commas_removes_comma_after_connective_ending(tmp_path, monkeypatch):
+    gloss = tmp_path / "glossary.json"
+    gloss.write_text("[]", encoding="utf-8")
+    monkeypatch.setenv("THESIS_TRANSLATE_GLOSSARY", str(gloss))
+    terms = tmp_path / "paper_terms.json"
+    terms.write_text(
+        '[{"term": "report and record", "translation": "보고하고, 기록하기"}]',
+        encoding="utf-8",
+    )
+    source = tmp_path / "paper_en.txt"
+    source.write_text(
+        "  p.3\n\n  They collect and analyse.\n\n  Kim (2020) surveyed 1,000.\n\n"
+        "  Report and record.\n\n",
+        encoding="utf-8",
+    )
+    korean = tmp_path / "paper_ko.txt"
+    korean.write_text(
+        "  p.3\n\n  연구자는 자료를 수집하며, 분석하고, 해석한다.\n\n"
+        "  김(Kim, 2020)은 1,000명을 조사했지만, 결과는 같았다.\n\n"
+        "  보고하고, 기록하기를 반복하고, 확인한다.\n\n",
+        encoding="utf-8",
+    )
+
+    assert main(["polish", "--commas", str(korean)]) == 0
+
+    assert korean.read_text(encoding="utf-8") == (
+        "  p.3\n\n  연구자는 자료를 수집하며 분석하고 해석한다.\n\n"
+        "  김(Kim, 2020)은 1,000명을 조사했지만 결과는 같았다.\n\n"
+        "  보고하고, 기록하기를 반복하고 확인한다.\n\n"
+    )
+    assert main(["verify", str(source), str(korean)]) == 0
+
+
+def test_polish_requires_a_rule(tmp_path):
+    korean = tmp_path / "paper_ko.txt"
+    korean.write_text("  분석하고, 해석한다.\n", encoding="utf-8")
+
+    assert main(["polish", str(korean)]) == 1
+    assert korean.read_text(encoding="utf-8") == "  분석하고, 해석한다.\n"
+
+
+def test_extract_skips_table_filter_when_pdf_tables_cannot_be_read(tmp_path, caplog):
+    pdf = tmp_path / "paper.pdf"
+    pdf.write_bytes(b"%PDF-1.4 broken")
+    out = tmp_path / "in.txt"
+
+    with (
+        patch("src.main.configure_logging"),
+        patch("src.main.extract_pdf_text", return_value="Body.") as ext,
+    ):
+        code = main(["extract", str(pdf), "-o", str(out)])
+
+    assert code == 0
+    ext.assert_called_once_with(str(pdf), first_pdf_page=1, tables={})
+    assert "표 위치를 읽지 못해" in caplog.text

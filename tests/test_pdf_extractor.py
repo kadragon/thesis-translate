@@ -393,3 +393,47 @@ def test_layout_keeps_indented_block_quote_lines_together():
     assert layout_to_text(_doc(_page(_flow(block)))).split("\n\n")[1] == (
         "Learning is a lifelong\nProcess that never ends\nIn any domain."
     )
+
+
+# --- page furniture and table grids -------------------------------------------
+
+
+def test_layout_drops_running_header_and_footer_repeated_across_pages():
+    def page(number, body):
+        return _page(
+            _flow(
+                _block(
+                    _line(50, 300, 20, f"The Surnames of Education {number}"),
+                    _line(50, 300, 60, body),
+                ),
+                _block(
+                    _line(50, 300, 120, "Closing line."),
+                    _line(50, 300, 760, "https://doi.org/10.1234/surnames"),
+                ),
+            )
+        )
+
+    first = _page(_flow(_block(_line(50, 300, 20, "Chapter title"))))
+
+    assert layout_to_text(
+        _doc(first, page(12, "Body starts here."), page(13, "continues here."))
+    ) == (
+        "Chapter title\f"
+        "Body starts here.\n\nClosing line.\f"
+        "continues here.\n\nClosing line.\f"
+    )
+
+
+def test_layout_drops_lines_inside_table_grids():
+    page = _page(
+        _flow(
+            _block(_line(54, 200, 310, "Table 1. Learning plan")),
+            _block(_line(64, 100, 345, "Step"), _line(214, 260, 345, "Action")),
+            _block(_line(64, 100, 372, "1"), _line(214, 260, 372, "Learn")),
+            _block(_line(54, 200, 396, "Note. Source note.")),
+        )
+    )
+
+    assert layout_to_text(_doc(page), tables={0: [(54, 338, 354, 392)]}) == (
+        "Table 1. Learning plan\n\nNote. Source note.\f"
+    )

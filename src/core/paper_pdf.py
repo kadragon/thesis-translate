@@ -19,6 +19,8 @@ if TYPE_CHECKING:
     from pdfplumber.page import Page
     from pdfplumber.table import Table
 
+Box = tuple[float, float, float, float]  # x0, top, x1, bottom in PDF points
+
 _MAX_CAPTION_GAP = 50
 _MAX_HEADING_LENGTH = 150
 _MIN_TITLE_WORDS = 2
@@ -59,6 +61,7 @@ _FIGURE_CAPTION = re.compile(
     re.IGNORECASE,
 )
 _HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
+_PAGE_MARKER = re.compile(r"^p\.\d+$")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
 _REFERENCE_START = re.compile(
     r"^\[\d+\]|^\d+\.\s|^.{1,150}?\((?:\d{4}[a-z]?|n\.d\.|s\.f\.)\)\."
@@ -117,6 +120,8 @@ class PaperPDF:
     headings: dict[str, int] = field(default_factory=dict)
     tables: dict[str, PaperTable] = field(default_factory=dict)
     references: list[str] = field(default_factory=list)
+    # 1-based page number -> grid boxes of the tables read from that page.
+    table_boxes: dict[int, list[Box]] = field(default_factory=dict)
 
 
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:
@@ -263,6 +268,39 @@ def heading_level(text: str, chapter: str, headings: dict[str, int]) -> int:
     return detected
 
 
+def heading_levels(
+    sources: list[str], chapter: str, headings: dict[str, int]
+) -> list[int]:
+    """``heading_level`` per block, inferring groups when the PDF has one level.
+
+    Some books set every section heading in one bold font, so each is detected
+    at level 2. Then a detected heading directly followed by another detected
+    heading is a group (level 2), and the detected headings after it are its
+    leaves (level 3) until the next level-1 heading. Page markers do not break
+    adjacency; explicit ``#`` markup and numbered headings keep their levels.
+    """
+    levels = [heading_level(text, chapter, headings) for text in sources]
+    if set(headings.values()) != {2}:
+        return levels
+    detected = [
+        level == 2  # noqa: PLR2004
+        and headings.get(text_key(text)) == 2  # noqa: PLR2004
+        and not _HEADING_MARKUP.match(text)
+        and not _NUMBERED_HEADING.fullmatch(text)
+        for text, level in zip(sources, levels, strict=True)
+    ]
+    content = [i for i, text in enumerate(sources) if not _PAGE_MARKER.fullmatch(text)]
+    in_group = False
+    for i, following in zip(content, [*content[1:], None], strict=True):
+        if levels[i] == 1:
+            in_group = False
+        elif detected[i] and following is not None and detected[following]:
+            in_group = True
+        elif detected[i] and in_group:
+            levels[i] = 3
+    return levels
+
+
 def _bold_heading(line: dict[str, Any]) -> bool:
     chars = [char for char in line["chars"] if char["text"].isalnum()]
     return bool(chars) and all(
@@ -314,7 +352,7 @@ def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
 
 def _captioned_tables(
     page: Page, lines: list[dict[str, Any]], previous: PaperTable | None
-) -> Iterator[PaperTable]:
+) -> Iterator[tuple[Box, PaperTable]]:
     captions = [
         (line, m) for line in lines if (m := TABLE_CAPTION.fullmatch(line["text"]))
     ]
@@ -332,8 +370,9 @@ def _captioned_tables(
         previous_bottom = bottom
         if matches:
             match = matches[-1]
-            yield _table_grid(
-                grid, match[1], match[2] or "", _table_note(lines, bottom)
+            yield (
+                grid.bbox,
+                _table_grid(grid, match[1], match[2] or "", _table_note(lines, bottom)),
             )
         elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
             candidate = _table_grid(
@@ -342,7 +381,7 @@ def _captioned_tables(
             # A captionless table is a continuation only when its top row repeats
             # the previous page's header. Other tables require their own caption.
             if candidate.rows[0] == previous.rows[0]:
-                yield candidate
+                yield grid.bbox, candidate
 
 
 def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
@@ -505,7 +544,10 @@ def read_paper_pdf(path: Path) -> PaperPDF:
         lines_by_page = [page.extract_text_lines() for page in pdf.pages]
         previous = None
         for page, lines in zip(pdf.pages, lines_by_page, strict=True):
-            tables = list(_captioned_tables(page, lines, previous))
+            found = list(_captioned_tables(page, lines, previous))
+            tables = [table for _, table in found]
+            if found:
+                paper.table_boxes[page.page_number] = [box for box, _ in found]
             for table in tables:
                 prior = paper.tables.get(table.number)
                 if prior is not None:

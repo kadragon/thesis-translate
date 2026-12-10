@@ -10,6 +10,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from xml.etree.ElementTree import ParseError
 
+from pdfminer.pdfexceptions import PDFException, PSException
+from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
+
 from src.core.alignment import (
     find_figure_ref_mismatches,
     find_length_outliers,
@@ -22,12 +25,15 @@ from src.core.alignment import (
     load_terms,
     read_blocks,
 )
+from src.core.paper_pdf import read_paper_pdf
 from src.core.pdf_extractor import (
+    Box,
     build_blocks,
     extract_pdf_text,
     split_pages,
     write_blocks,
 )
+from src.core.polish import remove_connective_commas
 from src.hwpx_cli import add_commands
 from src.utils.output_formatter import OutputFormatter
 from src.utils.rich_logging import configure_logging
@@ -50,12 +56,15 @@ def _glossary() -> Path:
 
 
 def _sibling(source: str, suffix: str) -> Path:
-    """``paper_en.txt`` -> ``paper<suffix>`` next to it (else ``<stem><suffix>``)."""
+    """``paper_en.txt`` or ``paper_ko.txt`` -> ``paper<suffix>`` next to it."""
     path = Path(source)
-    stem = (
-        path.name.removesuffix("_en.txt")
-        if path.name.endswith("_en.txt")
-        else (path.stem)
+    stem = next(
+        (
+            path.name.removesuffix(end)
+            for end in ("_en.txt", "_ko.txt")
+            if path.name.endswith(end)
+        ),
+        path.stem,
     )
     return path.with_name(f"{stem}{suffix}")
 
@@ -69,13 +78,40 @@ def _compounds() -> list[str]:
         return []
 
 
+def _table_boxes(pdf: str, first_pdf_page: int) -> dict[int, list[Box]]:
+    """Table grids per extracted page (0-based); extraction never fails on them."""
+    if not Path(pdf).is_file():
+        return {}
+    try:
+        paper = read_paper_pdf(Path(pdf))
+    except (
+        OSError,
+        ValueError,
+        PDFException,
+        PSException,
+        PdfminerException,
+        MalformedPDFException,
+    ) as exc:
+        logger.warning("표 위치를 읽지 못해 표 셀을 거르지 않습니다: %s", exc)
+        return {}
+    return {
+        page - first_pdf_page: boxes
+        for page, boxes in paper.table_boxes.items()
+        if page >= first_pdf_page
+    }
+
+
 def _extract(args: argparse.Namespace) -> int:
     output = args.output or f"{Path(args.pdf).stem}_en.txt"
     if Path(output).exists() and not args.force:
         logger.error("%s 파일이 이미 있습니다. 덮어쓰려면 --force를 쓰세요.", output)
         return 1
     try:
-        raw = extract_pdf_text(args.pdf, first_pdf_page=args.first_pdf_page)
+        raw = extract_pdf_text(
+            args.pdf,
+            first_pdf_page=args.first_pdf_page,
+            tables=_table_boxes(args.pdf, args.first_pdf_page),
+        )
     except (
         FileNotFoundError,
         RuntimeError,
@@ -211,6 +247,24 @@ def _dual(args: argparse.Namespace) -> int:
     return 0
 
 
+def _polish(args: argparse.Namespace) -> int:
+    if not args.commas:
+        logger.error("적용할 정리 규칙을 고르세요(예: --commas).")
+        return 1
+    try:
+        terms = load_terms([_glossary(), _sibling(args.file, "_terms.json")])
+    except ValueError as exc:
+        logger.error("용어 파일 오류: %s", exc)  # noqa: TRY400
+        return 1
+    path = Path(args.file)
+    text, count = remove_connective_commas(
+        path.read_text(encoding="utf-8"), [entry["translation"] for entry in terms]
+    )
+    path.write_text(text, encoding="utf-8")
+    logger.info("연결어미 뒤 쉼표 %d개를 지웠습니다: %s", count, path)
+    return 0
+
+
 def _format(args: argparse.Namespace) -> int:
     OutputFormatter.format_output(args.file)
     return 0
@@ -270,6 +324,13 @@ def _parser() -> argparse.ArgumentParser:
     fmt = sub.add_parser("format", help="번역 파일 들여쓰기 정리")
     fmt.add_argument("file")
     fmt.set_defaults(handler=_format)
+
+    polish = sub.add_parser("polish", help="번역문의 기계적 번역투 정리(선택한 규칙만)")
+    polish.add_argument("file")
+    polish.add_argument(
+        "--commas", action="store_true", help="연결어미 뒤 쉼표 삭제(하며, → 하며)"
+    )
+    polish.set_defaults(handler=_polish)
     add_commands(sub)
     return parser
 

@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import json
+import shutil
 from typing import TYPE_CHECKING
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
 
+from src.core.paper_pdf import heading_levels, read_paper_pdf, text_key
 from src.main import main
 
 if TYPE_CHECKING:
@@ -488,3 +490,56 @@ def test_keeps_original_references_before_translated_table_and_figure_captions(
     full = _text(section)
     assert full.index("[2] Other, P. Work in progress.") < full.index("표 1. 학습 계획")
     assert full.index("표 1. 학습 계획") < full.index("그림 1. 학습 모델")
+
+
+def test_heading_levels_infers_groups_when_all_headings_share_one_font():
+    group = "DE LA FORMACION INICIAL AL CURSO VITAL"
+    leaf = "UNA VIDA MAS LARGA"
+    other = "OTRA SECCION"
+    lone = "SECCION SUELTA"
+    headings = {text_key(h): 2 for h in (group, leaf, other, lone)}
+    sources = [
+        "15.1. Primera parte",
+        group,
+        "p.3",
+        leaf,
+        "Body text.",
+        other,
+        "More body.",
+        "15.2. Segunda parte",
+        lone,
+        "Body again.",
+        "## Marked heading",
+    ]
+
+    assert heading_levels(sources, "15", headings) == [1, 2, 0, 3, 0, 3, 0, 1, 2, 0, 2]
+
+
+def test_heading_levels_keeps_levels_when_the_pdf_gives_more_than_one():
+    headings = {text_key("Group"): 1, text_key("Leaf"): 2}
+
+    assert heading_levels(["Group", "Leaf", "Body."], "", headings) == [1, 2, 0]
+
+
+def test_read_paper_pdf_records_table_grid_boxes(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pdf(pdf)
+
+    boxes = read_paper_pdf(pdf).table_boxes
+
+    assert list(boxes) == [1]
+    assert [round(v) for v in boxes[1][0]] == [54, 338, 354, 392]
+
+
+@pytest.mark.skipif(shutil.which("pdftotext") is None, reason="needs poppler")
+def test_extract_drops_table_cells_but_keeps_caption_and_note(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    out = tmp_path / "paper_en.txt"
+    _pdf(pdf)
+
+    assert main(["extract", str(pdf), "-o", str(out)]) == 0
+
+    blocks = out.read_text(encoding="utf-8").split("\n\n")
+    assert any("Table 1. Learning plan" in block for block in blocks)
+    assert any("Note. Source note." in block for block in blocks)
+    assert not any("Action" in block or "Step" in block for block in blocks)

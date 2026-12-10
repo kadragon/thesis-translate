@@ -59,6 +59,10 @@ Updates (newest first, keep ~5).
 
 ## Updates
 
+- 2026-12-10: `extract` drops edge lines repeated across pages and text inside detected
+  table grids; `polish --commas` removes the comma after connective endings; one-font
+  bold headings get group/leaf levels in HWPX; `deploy.sh --auto` retries a commit until
+  `.git/thesis-deployed-revision` records it with the bot running.
 - 2026-12-09: The Telegram bot replies with `<stem>_ko.hwpx`, exported by the bot from the
   verified text (Claude prepares `<stem>_tables_ko.json` but does not export); a failed
   export falls back to `_ko.txt` with the reason.
@@ -72,5 +76,3 @@ Updates (newest first, keep ~5).
   a different translation is a conflict (exit 1), the same one a duplicate (INFO). Read-only.
 - 2026-11-12: Transient `getUpdates` failures (network errors, 5xx) log at INFO; WARNING from the
   3rd in a row, or at once for a 4xx.
-- 2026-11-12: Non-isolated (non-root) jobs also get a per-job `glossary.json` snapshot taken
-  under `Glossary.lock`; `THESIS_TRANSLATE_GLOSSARY` points claude and `verify` at it.
