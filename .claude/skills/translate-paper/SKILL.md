@@ -41,7 +41,10 @@ Stop and tell the user; OCR is out of scope for this workflow.
 
 ## 2. Clean `<stem>_en.txt`
 
-Extraction is heuristic. Edit the file so each block is one real paragraph:
+Extraction is heuristic. `extract` already drops edge lines that repeat on
+several pages (running headers/footers, a DOI footer) and the text inside table
+grids it detects (captions and `Note.` blocks stay); check for what it missed.
+Edit the file so each block is one real paragraph:
 
 - **Remove**: running headers/footers, journal banners, download notices, ISSN
   lines, standalone page numbers, ORCID lines, the reference list, and table bodies
@@ -169,7 +172,14 @@ Re-run step 5's `verify`; it must still pass.
 
 ## 7. Polish with kr-style
 
-Invoke `Skill(prod:kr-style)` on `<stem>_ko.txt` and follow its loop. Its audit
+First remove the English-style comma after connective endings (kr-style P14,
+`하며,` / `하고,`) mechanically; it keeps lines, `p.N` lines, and glossary terms:
+
+```bash
+uv run thesis-translate polish --commas "<stem>_ko.txt"
+```
+
+Then invoke `Skill(prod:kr-style)` on `<stem>_ko.txt` and follow its loop. Its audit
 caps are absolute (1–2 hits per rule), so a long paper rarely exits 0. Done means
 every remaining FAIL is a known false positive, and the report lists the remaining
 count per rule:

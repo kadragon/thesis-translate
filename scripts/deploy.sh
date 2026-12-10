@@ -4,7 +4,8 @@
 # container.
 #   scripts/deploy.sh          manual deploy of origin/main
 #   scripts/deploy.sh --auto   timer run (deploy/thesis-deploy.timer): deploy
-#                              only a new origin/main whose CI push run passed
+#                              origin/main whose CI push run passed, unless that
+#                              revision is recorded as deployed and its bot runs
 #
 # Wrapped in main() so bash parses the whole file before git rewrites it.
 set -euo pipefail
@@ -13,10 +14,14 @@ set -euo pipefail
 WAIT_SECONDS="${DEPLOY_WAIT_SECONDS:-18000}"
 POLL_SECONDS=60
 
+bot_running() {
+  [ -n "$(docker compose ps -q --status running thesis-bot)" ]
+}
+
 job_running() {
   # The bot gives each running job /jobs/<id> and removes it when the job ends;
   # queued jobs start right after, so an empty /jobs means an idle bot.
-  [ -n "$(docker compose ps -q --status running thesis-bot)" ] || return 1
+  bot_running || return 1
   [ -n "$(docker compose exec -T thesis-bot ls -A /jobs)" ]
 }
 
@@ -38,11 +43,14 @@ main() {
   test -z "$(git status --porcelain)" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
 
   git fetch --quiet origin main
-  local target
+  local target deployed
   target=$(git rev-parse origin/main)
+  # Written only after the new bot is up: a failed build, wait or start leaves
+  # the old value, so the next timer run retries the same commit.
+  deployed=$(git rev-parse --git-path thesis-deployed-revision)
   if $auto; then
     # Each case below exits 0; the next timer run tries again.
-    if [ "$target" = "$(git rev-parse HEAD)" ]; then
+    if [ "$target" = "$(cat "$deployed" 2>/dev/null)" ] && bot_running; then
       exit 0
     fi
     if ! ci_passed "$target"; then
@@ -80,6 +88,8 @@ main() {
   docker rm -f thesis-bot 2>/dev/null || true
   docker compose up -d --no-build
   docker compose ps
+  bot_running || { echo "봇 컨테이너가 실행되지 않았습니다." >&2; exit 1; }
+  echo "$target" > "$deployed"
   echo "배포 완료: $(git rev-parse --short HEAD). 로그: docker compose logs -f thesis-bot"
 }
 

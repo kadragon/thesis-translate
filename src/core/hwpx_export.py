@@ -18,7 +18,7 @@ from src.core.paper_pdf import (
     Bibliography,
     PaperTable,
     follows_references,
-    heading_level,
+    heading_levels,
     is_reference_heading,
     text_key,
 )
@@ -514,7 +514,14 @@ def _main_blocks(
 ) -> Iterator[tuple[str, str, str]]:
     primary_seen = False
     abstract = ""
-    for source, text, role in _place_references(blocks, paper.references):
+    placed = list(_place_references(blocks, paper.references))
+    levels = heading_levels(
+        ["" if role else source for source, _, role in placed],
+        paper.bibliography.chapter,
+        paper.headings,
+        tagged=paper.tagged_headings,
+    )
+    for (source, text, role), level in zip(placed, levels, strict=True):
         if role:
             yield source, text, role
             continue
@@ -531,7 +538,6 @@ def _main_blocks(
             if abstract == "primary":
                 yield source, text, "abstract"
             continue
-        level = heading_level(source, paper.bibliography.chapter, paper.headings)
         if _KEYWORDS.match(source) and abstract:
             if abstract == "primary":
                 yield source, text, "front"

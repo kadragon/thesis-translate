@@ -12,8 +12,10 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from src.core.paper_pdf import TABLE_CAPTION, TABLE_NOTE
+
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 _INDENT = "  "
 _SENTENCE_END = (".", "?", "!", ":", '"', "'", "”", "’", ")")  # noqa: RUF001
@@ -26,9 +28,20 @@ _XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")  # pdftotext leaks th
 _INDENT_PT = 4.0  # first-line indent / hanging outdent
 _JUSTIFIED_SLACK_PT = 2.0  # a "full" line ends this close to the block's right edge
 _SHORT_LINE_FRACTION = 0.1  # a last line ends this far (share of width) before it
+# Running headers/footers sit in these bands (share of page height from the top).
+_HEADER_BAND = 0.06
+_FOOTER_BAND = 0.92
+
+Box = tuple[float, float, float, float]  # x0, top, x1, bottom in PDF points
 
 
-def extract_pdf_text(pdf_path: str, first_pdf_page: int = 1) -> str:
+def extract_pdf_text(
+    pdf_path: str,
+    first_pdf_page: int = 1,
+    tables: Mapping[int, list[Box]] | None = None,
+    *,
+    clean: bool = True,
+) -> str:
     """Return the PDF text with blank lines between paragraphs and form feeds
     between pages.
 
@@ -38,6 +51,8 @@ def extract_pdf_text(pdf_path: str, first_pdf_page: int = 1) -> str:
     handles one-column, two-column and mixed pages alike.
 
     ``first_pdf_page`` skips leading PDF pages such as a download cover sheet.
+    ``tables`` maps a 0-based extracted page to table grid boxes whose text is
+    dropped (see ``layout_to_text``); ``clean=False`` keeps every line.
     """
     if not Path(pdf_path).is_file():
         msg = f"PDF file not found: {pdf_path}"
@@ -61,7 +76,7 @@ def extract_pdf_text(pdf_path: str, first_pdf_page: int = 1) -> str:
     except FileNotFoundError as exc:
         msg = "pdftotext not found; install poppler (e.g. `brew install poppler`)"
         raise RuntimeError(msg) from exc
-    return layout_to_text(result.stdout)
+    return layout_to_text(result.stdout, tables, clean=clean)
 
 
 @dataclass(frozen=True)
@@ -135,31 +150,89 @@ def _split_block(lines: list[_Line]) -> list[list[_Line]]:
     return paragraphs
 
 
-def _page_text(page: ET.Element) -> str:
+def _blocks(page: ET.Element) -> list[list[_Line]]:
+    return [
+        [line for line in map(_parse_line, _children(block, "line")) if line.text]
+        for flow in _children(page, "flow")
+        for block in _children(flow, "block")
+    ]
+
+
+def _at_edge(line: _Line, height: float) -> bool:
+    return line.y0 < _HEADER_BAND * height or line.y1 > _FOOTER_BAND * height
+
+
+def _furniture_key(text: str) -> str:
+    """Letters only, so page numbers in a running header do not matter.
+
+    Table captions and notes are never furniture (``Table 1.`` and ``Table 2.``
+    would share a key).
+    """
+    if TABLE_CAPTION.match(text) or TABLE_NOTE.match(text):
+        return ""
+    return "".join(char for char in text.casefold() if char.isalpha())
+
+
+def _in_box(line: _Line, boxes: Iterable[Box]) -> bool:
+    x, y = (line.x0 + line.x1) / 2, (line.y0 + line.y1) / 2
+    return any(x0 <= x <= x1 and top <= y <= bottom for x0, top, x1, bottom in boxes)
+
+
+def _page_text(blocks: list[list[_Line]]) -> str:
     paragraphs: list[str] = []
-    for flow in _children(page, "flow"):
-        for block in _children(flow, "block"):
-            lines = [
-                line for line in map(_parse_line, _children(block, "line")) if line.text
-            ]
-            if lines:
-                paragraphs.extend(
-                    "\n".join(line.text for line in group)
-                    for group in _split_block(lines)
-                )
+    for lines in blocks:
+        if lines:
+            paragraphs.extend(
+                "\n".join(line.text for line in group) for group in _split_block(lines)
+            )
     return "\n\n".join(paragraphs)
 
 
-def layout_to_text(xhtml: str) -> str:
+def layout_to_text(
+    xhtml: str, tables: Mapping[int, list[Box]] | None = None, *, clean: bool = True
+) -> str:
     """Convert ``pdftotext -bbox-layout`` output into blank-line paragraphs.
 
     Pages are separated (and terminated) by form feeds, matching plain pdftotext.
+    Dropped before paragraphs form: lines at the top or bottom edge whose letters
+    repeat at an edge of at least a third of the pages (two at least; running
+    title, DOI footer), even inside a body block, and lines inside ``tables``
+    (0-based page index -> grid boxes).
     """
     if not xhtml.strip():
         return ""
     root = ET.fromstring(_XML_INVALID.sub("", xhtml))  # local pdftotext output
     pages = [element for element in root.iter() if _local(element.tag) == "page"]
-    return "".join(f"{_page_text(page)}\f" for page in pages)
+    heights = [float(page.get("height", 0)) for page in pages]
+    blocks = [_blocks(page) for page in pages]
+    edge_pages = Counter(
+        key
+        for page_blocks, height in zip(blocks, heights, strict=True)
+        for key in {
+            _furniture_key(line.text)
+            for lines in page_blocks
+            for line in lines
+            if _at_edge(line, height)
+        }
+        if key
+    )
+    # Running headers alternate between odd and even pages; a short closing line
+    # ("students.") that happens to sit at the edge of two pages is not furniture.
+    least = max(2, -(-len(pages) // 3))
+    furniture = {key for key, count in edge_pages.items() if count >= least}
+    tables = tables or {}
+
+    def keep(line: _Line, index: int) -> bool:
+        if not clean:
+            return True
+        if _at_edge(line, heights[index]) and _furniture_key(line.text) in furniture:
+            return False
+        return not _in_box(line, tables.get(index, ()))
+
+    return "".join(
+        _page_text([[line for line in lines if keep(line, i)] for lines in page]) + "\f"
+        for i, page in enumerate(blocks)
+    )
 
 
 def split_pages(raw: str) -> list[str]:

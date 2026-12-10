@@ -29,6 +29,7 @@ uv run thesis-translate verify paper_en.txt paper_ko.txt [--glossary g.json]
 uv run thesis-translate terms-check glossary.json paper_terms.json  # exit 1 on a shadowed translation
 uv run thesis-translate terms-check --source paper_en.txt  # verify's term files; no args: glossary only
 uv run thesis-translate format paper_ko.txt
+uv run thesis-translate polish --commas paper_ko.txt   # drop the comma after 하며, / 하고, …
 uv run thesis-translate dual paper_en.txt paper_ko.txt
 uv run thesis-translate hwpx-tables paper.pdf -o paper_tables.json
 uv run thesis-translate hwpx paper.pdf paper_en.txt paper_ko.txt [--tables t.json] [--force]
@@ -69,9 +70,15 @@ user via Telegram; `docker compose cp thesis-bot:/app/outputs/<stem>/ .` first i
 Deployment is pull-based: a user systemd timer on the bot's server
 (`deploy/thesis-deploy.timer`, every 5 min) runs `scripts/deploy.sh --auto`. No
 self-hosted runner: this repo is public, and a fork PR could point a workflow at one. An
-auto run deploys only when `origin/main` is ahead of the checkout, CI's push run for that
+auto run deploys only when `origin/main` is not the running deployed revision (below), CI's push run for that
 commit (`gh run list`, needs `gh auth` on the server) concluded `success`, and no
-translation job is running; otherwise it exits 0 and the next run tries again. Run
+translation job is running; otherwise it exits 0 and the next run tries again.
+Whether a commit is deployed is judged from `.git/thesis-deployed-revision`, written only
+after the new container runs: an auto run skips `origin/main` only when that file names
+it and the bot is running, so a failed build, wait timeout, or start retries the same
+commit on the next run (the first run after this file appeared redeploys once). A stopped
+or crash-looping bot is redeployed on every run; to keep it down, stop the timer first
+(`systemctl --user stop thesis-deploy.timer`). Run
 `scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
 refuses to run off `main`, with local changes, or without `.env`; fast-forwards `main`;
 builds the image while the old bot keeps serving; then waits while `/jobs` in the
