@@ -428,6 +428,81 @@ def _front_info(
     return info, title_index
 
 
+def prepare_translated_tables(
+    raw: object, paper: PaperPDF, source: list[str]
+) -> tuple[dict[str, PaperTable], list[str]]:
+    """Check translated table JSON against the PDF grids and source captions.
+
+    Return the tables for `build_hwpx` and the sorted numbers of PDF tables
+    that will keep their original cells.
+    """
+    if not isinstance(raw, dict):
+        msg = "표 파일은 표 번호를 키로 하는 JSON 객체여야 합니다."
+        raise TypeError(msg)
+    tables = {
+        number: _translated_table(number, values, paper.tables.get(number))
+        for number, values in raw.items()
+    }
+    captions = {match[1] for item in source if (match := TABLE_CAPTION.fullmatch(item))}
+    extras = tables.keys() - paper.tables.keys() - captions
+    if extras:
+        msg = f"원문에서 표 번호를 확인할 수 없습니다. {', '.join(sorted(extras))}"
+        raise ValueError(msg)
+    return tables, sorted(paper.tables.keys() - tables.keys())
+
+
+def _translated_table(
+    number: str, values: object, grid: PaperTable | None
+) -> PaperTable:
+    if not isinstance(values, dict):
+        msg = f"표 {number} 항목은 JSON 객체여야 합니다."
+        raise TypeError(msg)
+    rows = values.get("rows")
+    caption, note = values.get("caption", ""), values.get("note", "")
+    if (
+        not isinstance(rows, list)
+        or not rows
+        or not isinstance(rows[0], list)
+        or not rows[0]
+        or any(
+            not isinstance(row, list)
+            or len(row) != len(rows[0])
+            or any(cell is not None and not isinstance(cell, str) for cell in row)
+            for row in rows
+        )
+        or not isinstance(caption, str)
+        or not isinstance(note, str)
+    ):
+        msg = (
+            f"표 {number}의 rows는 직사각형 배열이어야 합니다. "
+            "표 제목과 주에는 문자열을 입력하세요."
+        )
+        raise ValueError(msg)
+    if grid:
+        _verify_table_cells(grid, rows)
+    elif any(cell is None for row in rows for cell in row):
+        msg = (
+            f"표 {number}의 셀 경계를 PDF에서 확인할 수 없습니다. "
+            "빈 셀에는 빈 문자열을 쓰세요."
+        )
+        raise ValueError(msg)
+    return PaperTable(number, caption, rows, note)
+
+
+def _verify_table_cells(grid: PaperTable, rows: list[list[str | None]]) -> None:
+    shape = [[cell is None for cell in row] for row in grid.rows]
+    if [[cell is None for cell in row] for row in rows] != shape:
+        msg = f"표 {grid.number}의 행·열 수와 병합된 셀 위치가 원본 PDF와 다릅니다."
+        raise ValueError(msg)
+    for original, translated in zip(grid.rows, rows, strict=True):
+        if any(
+            old and not (new and new.strip())
+            for old, new in zip(original, translated, strict=True)
+        ):
+            msg = f"표 {grid.number}에 원문이 있는 셀이 비어 있습니다."
+            raise ValueError(msg)
+
+
 def _table_with_translation(
     original: PaperTable, extra: PaperTable, caption: str, note: str
 ) -> PaperTable:

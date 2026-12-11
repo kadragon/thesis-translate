@@ -15,8 +15,8 @@ from pdfminer.pdfexceptions import PDFException, PSException
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 from src.core.alignment import PAGE_MARKER, find_misalignments, load_terms, read_blocks
-from src.core.hwpx_export import build_hwpx
-from src.core.paper_pdf import TABLE_CAPTION, PaperTable, read_paper_pdf
+from src.core.hwpx_export import build_hwpx, prepare_translated_tables
+from src.core.paper_pdf import read_paper_pdf
 
 if TYPE_CHECKING:
     import argparse
@@ -40,79 +40,6 @@ def _publish(path: Path, content: bytes, *, replace: bool = False) -> None:
             scratch.unlink(missing_ok=True)
 
 
-def _read_translated_tables(
-    path: Path | None, original: dict[str, PaperTable]
-) -> dict[str, PaperTable]:
-
-    if path is None:
-        return {}
-    raw: object = json.loads(path.read_text(encoding="utf-8"))
-    if not isinstance(raw, dict):
-        msg = "표 파일은 표 번호를 키로 하는 JSON 객체여야 합니다."
-        raise TypeError(msg)
-    output = {}
-    for number, values in raw.items():
-        if not isinstance(values, dict):
-            msg = f"표 {number} 항목은 JSON 객체여야 합니다."
-            raise TypeError(msg)
-        rows = values.get("rows")
-        caption, note = values.get("caption", ""), values.get("note", "")
-        if (
-            not isinstance(rows, list)
-            or not rows
-            or not isinstance(rows[0], list)
-            or not rows[0]
-            or any(
-                not isinstance(row, list)
-                or len(row) != len(rows[0])
-                or any(cell is not None and not isinstance(cell, str) for cell in row)
-                for row in rows
-            )
-            or not isinstance(caption, str)
-            or not isinstance(note, str)
-        ):
-            msg = (
-                f"표 {number}의 rows는 직사각형 배열이어야 합니다. "
-                "표 제목과 주에는 문자열을 입력하세요."
-            )
-            raise ValueError(msg)
-        grid = original.get(number)
-        if grid:
-            _verify_table_cells(grid, rows)
-        elif any(cell is None for row in rows for cell in row):
-            msg = (
-                f"표 {number}의 셀 경계를 PDF에서 확인할 수 없습니다. "
-                "빈 셀에는 빈 문자열을 쓰세요."
-            )
-            raise ValueError(msg)
-        output[number] = PaperTable(number, caption, rows, note)
-    return output
-
-
-def _verify_table_cells(grid: PaperTable, rows: list[list[str | None]]) -> None:
-    shape = [[cell is None for cell in row] for row in grid.rows]
-    if [[cell is None for cell in row] for row in rows] != shape:
-        msg = f"표 {grid.number}의 행·열 수와 병합된 셀 위치가 원본 PDF와 다릅니다."
-        raise ValueError(msg)
-    for original, translated in zip(grid.rows, rows, strict=True):
-        if any(
-            old and not (new and new.strip())
-            for old, new in zip(original, translated, strict=True)
-        ):
-            msg = f"표 {grid.number}에 원문이 있는 셀이 비어 있습니다."
-            raise ValueError(msg)
-
-
-def _check_table_numbers(
-    source: list[str], original: dict[str, PaperTable], tables: dict[str, PaperTable]
-) -> None:
-    captions = {match[1] for item in source if (match := TABLE_CAPTION.fullmatch(item))}
-    extras = tables.keys() - original.keys() - captions
-    if extras:
-        msg = f"원문에서 표 번호를 확인할 수 없습니다. {', '.join(sorted(extras))}"
-        raise ValueError(msg)
-
-
 def _export(args: argparse.Namespace) -> int:
     output = args.output or args.translation.with_suffix(".hwpx")
     source = read_blocks(str(args.source))
@@ -123,13 +50,10 @@ def _export(args: argparse.Namespace) -> int:
         return 1
     try:
         paper = read_paper_pdf(args.pdf)
-        tables = _read_translated_tables(args.tables, paper.tables)
-        _check_table_numbers(source, paper.tables, tables)
-        missing_translations = paper.tables.keys() - tables.keys()
+        raw = json.loads(args.tables.read_text(encoding="utf-8")) if args.tables else {}
+        tables, missing_translations = prepare_translated_tables(raw, paper, source)
         if missing_translations:
-            logger.warning(
-                "원문 셀을 넣습니다. 표 %s", ", ".join(sorted(missing_translations))
-            )
+            logger.warning("원문 셀을 넣습니다. 표 %s", ", ".join(missing_translations))
         terms_path = args.source.with_name(
             f"{args.source.stem.removesuffix('_en')}_terms.json"
         )
