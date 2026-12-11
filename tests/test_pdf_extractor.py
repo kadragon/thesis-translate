@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from src.core.paper_pdf import text_key
 from src.core.pdf_extractor import (
     build_blocks,
     extract_pdf_text,
@@ -437,6 +438,47 @@ def test_layout_drops_lines_inside_table_grids():
     assert layout_to_text(_doc(page), tables={0: [(54, 338, 354, 392)]}) == (
         "Table 1. Learning plan\n\nNote. Source note.\f"
     )
+
+
+def test_cleaned_layout_joins_page_continuation_and_splits_a_wrapped_subtitle():
+    header = _line(50, 300, 20, "Example Handbook")
+    first = _page(
+        _flow(_block(header), _block(_line(50, 300, 80, "Learning continues")))
+    )
+    next_page = _page(
+        _flow(
+            _block(header, _line(50, 300, 60, "in the next chapter.")),
+            _block(
+                _line(50, 170, 84, "Evidence from"),
+                _line(50, 165, 96, "longitudinal studies"),
+                _line(50, 300, 108, "evidence comes from several cohorts."),
+            ),
+        )
+    )
+    pages = split_pages(layout_to_text(_doc(first, next_page)))
+
+    assert build_blocks(
+        pages,
+        12,
+        headings={1: {text_key("Evidence from"), text_key("longitudinal studies")}},
+    ) == [
+        "p.12",
+        "p.13",
+        "Learning continues in the next chapter.",
+        "Evidence from longitudinal studies",
+        "evidence comes from several cohorts.",
+    ]
+
+
+def test_build_blocks_keeps_heading_separate_at_page_break():
+    pages = ["Evidence from fieldwork", "participants described their experience."]
+
+    assert build_blocks(pages, 1, headings={0: {text_key(pages[0])}}) == [
+        "p.1",
+        "Evidence from fieldwork",
+        "p.2",
+        "participants described their experience.",
+    ]
 
 
 def test_layout_keeps_short_lines_and_table_captions_at_edges_of_a_few_pages():
