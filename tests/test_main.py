@@ -15,7 +15,9 @@ from src.utils.rich_logging import configure_logging, get_console
 def test_extract_names_input_after_pdf(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
 
-    with patch("src.main.extract_pdf_text", return_value="Body.\fMore.") as ext:
+    with patch(
+        "src.core.pdf_extractor.extract_pdf_text", return_value="Body.\fMore."
+    ) as ext:
         code = main(["extract", "/papers/Lacy 2022.pdf", "--start-page", "10"])
 
     assert code == 0
@@ -28,25 +30,32 @@ def test_extract_names_input_after_pdf(tmp_path, monkeypatch):
 def test_extract_passes_first_pdf_page(tmp_path):
     out = tmp_path / "in.txt"
 
-    with patch("src.main.extract_pdf_text", return_value="Body.") as ext:
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="Body.") as ext:
         main(["extract", "paper.pdf", "--first-pdf-page", "2", "-o", str(out)])
 
     ext.assert_called_once_with("paper.pdf", first_pdf_page=2, tables={})
 
 
-def test_extract_maps_heading_hints_after_skipping_a_pdf_cover(tmp_path):
+def test_extract_maps_table_and_heading_hints_after_skipping_a_pdf_cover(tmp_path):
     pdf = tmp_path / "chapter.pdf"
     pdf.touch()
     out = tmp_path / "in.txt"
     heading = "Learning by doing"
     lead = "The chapter opens with an example."
+    cover_box = (0.0, 0.0, 50.0, 50.0)
+    table_box = (100.0, 100.0, 200.0, 200.0)
     paper = PaperPDF(
-        Bibliography("Example handbook"), heading_lines={2: {text_key(heading)}}
+        Bibliography("Example handbook"),
+        table_boxes={1: [cover_box], 2: [table_box]},
+        heading_lines={2: {text_key(heading)}},
     )
 
     with (
-        patch("src.main.read_paper_pdf", return_value=paper),
-        patch("src.main.extract_pdf_text", return_value=f"{heading}\n{lead}\f"),
+        patch("src.core.pdf_extractor.read_paper_pdf", return_value=paper),
+        patch(
+            "src.core.pdf_extractor.extract_pdf_text",
+            return_value=f"{heading}\n{lead}\f",
+        ) as ext,
     ):
         assert (
             main(
@@ -64,6 +73,7 @@ def test_extract_maps_heading_hints_after_skipping_a_pdf_cover(tmp_path):
             == 0
         )
 
+    ext.assert_called_once_with(str(pdf), first_pdf_page=2, tables={0: [table_box]})
     assert out.read_text(encoding="utf-8") == f"  p.12\n\n  {heading}\n\n  {lead}\n\n"
 
 
@@ -71,7 +81,7 @@ def test_extract_refuses_to_overwrite_existing_input(tmp_path):
     out = tmp_path / "in.txt"
     out.write_text("cleaned by hand", encoding="utf-8")
 
-    with patch("src.main.extract_pdf_text", return_value="Body."):
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="Body."):
         code = main(["extract", "paper.pdf", "-o", str(out)])
 
     assert code == 1
@@ -82,7 +92,7 @@ def test_extract_overwrites_with_force(tmp_path):
     out = tmp_path / "in.txt"
     out.write_text("old", encoding="utf-8")
 
-    with patch("src.main.extract_pdf_text", return_value="Body."):
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="Body."):
         code = main(["extract", "paper.pdf", "-o", str(out), "--force"])
 
     assert code == 0
@@ -91,7 +101,10 @@ def test_extract_overwrites_with_force(tmp_path):
 
 def test_extract_returns_error_when_extraction_fails(tmp_path):
     out = tmp_path / "in.txt"
-    with patch("src.main.extract_pdf_text", side_effect=RuntimeError("no poppler")):
+    with patch(
+        "src.core.pdf_extractor.extract_pdf_text",
+        side_effect=RuntimeError("no poppler"),
+    ):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 1
 
 
@@ -139,7 +152,7 @@ def test_verify_warns_but_passes_on_short_translation(tmp_path, caplog):
 def test_extract_refuses_pdf_without_text_layer(tmp_path):
     out = tmp_path / "in.txt"
 
-    with patch("src.main.extract_pdf_text", return_value="\f \fBody.\f"):
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="\f \fBody.\f"):
         code = main(["extract", "scan.pdf", "-o", str(out)])
 
     assert code == 1
@@ -218,13 +231,15 @@ def test_format_indents_output_file(tmp_path):
 def test_extract_reports_pdftotext_failure_without_traceback(tmp_path):
     out = tmp_path / "in.txt"
     error = subprocess.CalledProcessError(1, ["pdftotext"])
-    with patch("src.main.extract_pdf_text", side_effect=error):
+    with patch("src.core.pdf_extractor.extract_pdf_text", side_effect=error):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 1
 
 
 def test_extract_reports_malformed_layout_without_traceback(tmp_path):
     out = tmp_path / "in.txt"
-    with patch("src.main.extract_pdf_text", side_effect=ParseError("bad")):
+    with patch(
+        "src.core.pdf_extractor.extract_pdf_text", side_effect=ParseError("bad")
+    ):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 1
 
 
@@ -244,7 +259,7 @@ def test_extract_reports_pdftotext_stderr(tmp_path, caplog):
     )
     with (
         patch("src.main.configure_logging"),
-        patch("src.main.extract_pdf_text", side_effect=error),
+        patch("src.core.pdf_extractor.extract_pdf_text", side_effect=error),
     ):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 1
 
@@ -323,7 +338,10 @@ def test_extract_keeps_glossary_compound_hyphen(tmp_path):
 
     with (
         patch("src.main.PROJECT_ROOT", root),
-        patch("src.main.extract_pdf_text", return_value="A long-\nterm study.\f"),
+        patch(
+            "src.core.pdf_extractor.extract_pdf_text",
+            return_value="A long-\nterm study.\f",
+        ),
         patch("src.main.configure_logging"),
     ):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 0
@@ -338,7 +356,10 @@ def test_extract_warns_and_continues_on_malformed_glossary(tmp_path, caplog):
 
     with (
         patch("src.main.PROJECT_ROOT", root),
-        patch("src.main.extract_pdf_text", return_value="A long-\nterm study.\f"),
+        patch(
+            "src.core.pdf_extractor.extract_pdf_text",
+            return_value="A long-\nterm study.\f",
+        ),
         patch("src.main.configure_logging"),
     ):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 0
@@ -549,7 +570,7 @@ def test_extract_skips_table_filter_when_pdf_tables_cannot_be_read(tmp_path, cap
 
     with (
         patch("src.main.configure_logging"),
-        patch("src.main.extract_pdf_text", return_value="Body.") as ext,
+        patch("src.core.pdf_extractor.extract_pdf_text", return_value="Body.") as ext,
     ):
         code = main(["extract", str(pdf), "-o", str(out)])
 
@@ -565,8 +586,10 @@ def test_extract_skips_table_filter_on_unexpected_pdf_errors(tmp_path, caplog):
 
     with (
         patch("src.main.configure_logging"),
-        patch("src.main.read_paper_pdf", side_effect=IndexError("no rows")),
-        patch("src.main.extract_pdf_text", return_value="Body."),
+        patch(
+            "src.core.pdf_extractor.read_paper_pdf", side_effect=IndexError("no rows")
+        ),
+        patch("src.core.pdf_extractor.extract_pdf_text", return_value="Body."),
     ):
         assert main(["extract", str(pdf), "-o", str(out)]) == 0
     assert "표 위치를 읽지 못해" in caplog.text
@@ -578,6 +601,6 @@ def test_extract_judges_scans_before_cleanup_empties_table_pages(tmp_path):
     def text(*_args, clean=True, **_kwargs):
         return "Title\f\f\f" if clean else "Title\fRows\fRows\f"
 
-    with patch("src.main.extract_pdf_text", side_effect=text):
+    with patch("src.core.pdf_extractor.extract_pdf_text", side_effect=text):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 0
     assert out.read_text(encoding="utf-8") == "  p.1\n\n  Title\n\n  p.2\n\n  p.3\n\n"
