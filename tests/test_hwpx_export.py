@@ -605,3 +605,113 @@ def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
 
     assert paper.tables == {}
     assert paper.table_boxes == {}
+
+
+def _squeezed(text: str) -> str:
+    """Drop whitespace so wrapped console log lines still match."""
+    return "".join(text.split())
+
+
+@pytest.mark.parametrize(
+    ("tables", "message"),
+    [
+        ("[]", "표 파일은 표 번호를 키로 하는 JSON 객체여야 합니다."),
+        ('{"1": []}', "표 1 항목은 JSON 객체여야 합니다."),
+        ('{"1": {"rows": [["a", "b"], ["c"]]}}', "표 1의 rows는 직사각형 배열이어야"),
+        ('{"1": {"rows": [["a"]], "note": 3}}', "표 1의 rows는 직사각형 배열이어야"),
+        (
+            '{"1": {"rows": [["단계", null], ["1", "학습"]]}}',
+            "표 1의 행·열 수와 병합된 셀 위치가 원본 PDF와 다릅니다.",
+        ),
+        (
+            '{"1": {"rows": [["단계", "활동"], ["1", " "]]}}',
+            "표 1에 원문이 있는 셀이 비어 있습니다.",
+        ),
+        (
+            '{"2": {"rows": [["a", null]]}}',
+            "표 2의 셀 경계를 PDF에서 확인할 수 없습니다.",
+        ),
+        ('{"3": {"rows": [["a"]]}}', "원문에서 표 번호를 확인할 수 없습니다. 3"),
+        # Every entry is checked before any table number is.
+        (
+            '{"3": {"rows": [["a"]]}, "1": {"rows": [["x"]]}}',
+            "표 1의 행·열 수와 병합된 셀 위치가 원본 PDF와 다릅니다.",
+        ),
+    ],
+)
+def test_export_rejects_translated_tables_the_pdf_cannot_hold(
+    inputs: tuple[Path, Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    tables: str,
+    message: str,
+) -> None:
+    pdf, source, korean = inputs
+    path = tmp_path / "tables.json"
+    path.write_text(tables, encoding="utf-8")
+    assert (
+        main(["hwpx", str(pdf), str(source), str(korean), "--tables", str(path)]) == 1
+    )
+    assert _squeezed(message) in _squeezed(capsys.readouterr().out)
+    assert not korean.with_suffix(".hwpx").exists()
+
+
+def test_untranslated_table_keeps_english_cells_with_a_warning(
+    inputs: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
+) -> None:
+    pdf, source, korean = inputs
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    assert _squeezed("원문 셀을 넣습니다. 표 1") in _squeezed(capsys.readouterr().out)
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    table = _find(section, ".//{*}tbl[@repeatHeader='1']")
+    assert [_text(cell) for cell in table.findall(".//{*}tc")] == [
+        "Step",
+        "Action",
+        "1",
+        "Learn",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("caption", "note", "shown"),
+    [
+        ("JSON 제목", "JSON 주.", ("표 1. JSON 제목", "주. JSON 주.")),
+        ("", "", ("표 1. Learning plan", "주. Source note. This note continues.")),
+    ],
+)
+def test_table_without_a_caption_block_takes_json_then_pdf_caption_and_note(
+    inputs: tuple[Path, Path, Path],
+    tmp_path: Path,
+    caption: str,
+    note: str,
+    shown: tuple[str, str],
+) -> None:
+    pdf, source, korean = inputs
+    for path, cut in ((source, "Table 1."), (korean, "표 1:")):
+        text = path.read_text(encoding="utf-8")
+        path.write_text(text[: text.index(cut)], encoding="utf-8")
+    tables = tmp_path / "tables.json"
+    tables.write_text(
+        json.dumps(
+            {
+                "1": {
+                    "caption": caption,
+                    "rows": [["단계", "활동"], ["1", "학습"]],
+                    "note": note,
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert (
+        main(["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)]) == 0
+    )
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    body = [_text(p) for p in section.findall("{*}p")]
+    anchor = next(
+        i
+        for i, p in enumerate(section.findall("{*}p"))
+        if p.find(".//{*}tbl[@repeatHeader='1']") is not None
+    )
+    assert (body[anchor - 1], body[anchor + 1]) == shown
+    assert "단계" in body[anchor]
