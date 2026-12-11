@@ -7,6 +7,7 @@ from xml.etree.ElementTree import ParseError
 
 import pytest
 
+from src.core.paper_pdf import Bibliography, PaperPDF, text_key
 from src.main import main
 from src.utils.rich_logging import configure_logging, get_console
 
@@ -31,6 +32,39 @@ def test_extract_passes_first_pdf_page(tmp_path):
         main(["extract", "paper.pdf", "--first-pdf-page", "2", "-o", str(out)])
 
     ext.assert_called_once_with("paper.pdf", first_pdf_page=2, tables={})
+
+
+def test_extract_maps_heading_hints_after_skipping_a_pdf_cover(tmp_path):
+    pdf = tmp_path / "chapter.pdf"
+    pdf.touch()
+    out = tmp_path / "in.txt"
+    heading = "Learning by doing"
+    lead = "The chapter opens with an example."
+    paper = PaperPDF(
+        Bibliography("Example handbook"), heading_lines={2: {text_key(heading)}}
+    )
+
+    with (
+        patch("src.main.read_paper_pdf", return_value=paper),
+        patch("src.main.extract_pdf_text", return_value=f"{heading}\n{lead}\f"),
+    ):
+        assert (
+            main(
+                [
+                    "extract",
+                    str(pdf),
+                    "--first-pdf-page",
+                    "2",
+                    "--start-page",
+                    "12",
+                    "-o",
+                    str(out),
+                ]
+            )
+            == 0
+        )
+
+    assert out.read_text(encoding="utf-8") == f"  p.12\n\n  {heading}\n\n  {lead}\n\n"
 
 
 def test_extract_refuses_to_overwrite_existing_input(tmp_path):

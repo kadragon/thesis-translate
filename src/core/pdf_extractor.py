@@ -12,10 +12,10 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from src.core.paper_pdf import TABLE_CAPTION, TABLE_NOTE
+from src.core.paper_pdf import TABLE_CAPTION, TABLE_NOTE, text_key
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Collection, Iterable, Mapping
 
 _INDENT = "  "
 _SENTENCE_END = (".", "?", "!", ":", '"', "'", "”", "’", ")")  # noqa: RUF001
@@ -277,29 +277,50 @@ def _join(left: str, right: str, compounds: frozenset[str] = frozenset()) -> str
     return f"{left} {right}"
 
 
-def _paragraphs(page: str, compounds: frozenset[str]) -> list[str]:
-    paragraphs: list[str] = []
+@dataclass(frozen=True)
+class _Paragraph:
+    text: str
+    heading: bool = False
+
+
+def _paragraphs(
+    page: str, compounds: frozenset[str], headings: Collection[str]
+) -> list[_Paragraph]:
+    paragraphs: list[_Paragraph] = []
     current = ""
+    current_is_heading = False
     for raw_line in [*page.split("\n"), ""]:
         line = raw_line.strip()
+        heading = bool(headings) and text_key(line) in headings
+        if current and (not line or heading != current_is_heading):
+            if not _PAGE_NUMBER.fullmatch(current):
+                paragraph = _Paragraph(current, current_is_heading)
+                if paragraphs and _is_continuation(paragraphs[-1], paragraph):
+                    merged = _join(paragraphs[-1].text, current, compounds)
+                    paragraphs[-1] = _Paragraph(merged)
+                else:
+                    paragraphs.append(paragraph)
+            current = ""
         if line:
             current = _join(current, line, compounds) if current else line
-            continue
-        if current and not _PAGE_NUMBER.match(current):
-            if paragraphs and _is_continuation(paragraphs[-1], current):
-                paragraphs[-1] = _join(paragraphs[-1], current, compounds)
-            else:
-                paragraphs.append(current)
-        current = ""
+            current_is_heading = heading
     return paragraphs
 
 
-def _is_continuation(previous: str, following: str) -> bool:
-    return not previous.endswith(_SENTENCE_END) and following[:1].islower()
+def _is_continuation(previous: _Paragraph, following: _Paragraph) -> bool:
+    return (
+        not (previous.heading or following.heading)
+        and not _ends_sentence(previous.text)
+        and following.text[:1].islower()
+    )
 
 
 def build_blocks(
-    pages: list[str], start_page: int, compounds: Iterable[str] = ()
+    pages: list[str],
+    start_page: int,
+    compounds: Iterable[str] = (),
+    *,
+    headings: Mapping[int, Collection[str]] | None = None,
 ) -> list[str]:
     """Build blocks: a ``p.N`` marker before each page, then its paragraphs.
 
@@ -307,17 +328,24 @@ def build_blocks(
     part starting in lowercase) is joined; across pages it moves to the later page.
     A line-end hyphen is kept when the hyphenated word appears whole elsewhere in
     ``pages`` or in ``compounds`` (e.g. glossary terms).
+    ``headings`` maps a 0-based extracted page to normalized bold-line texts.
+    A change between heading and body lines ends the block, even without a blank line.
     """
     known = _known_compounds(pages, compounds)
-    page_paragraphs = [_paragraphs(page, known) for page in pages]
+    headings = headings or {}
+    page_paragraphs = [
+        _paragraphs(page, known, headings.get(i, ())) for i, page in enumerate(pages)
+    ]
     for current, following in pairwise(page_paragraphs):
         if current and following and _is_continuation(current[-1], following[0]):
-            following[0] = _join(current.pop(), following[0], known)
+            following[0] = _Paragraph(
+                _join(current.pop().text, following[0].text, known)
+            )
 
     blocks: list[str] = []
     for offset, paragraphs in enumerate(page_paragraphs):
         blocks.append(f"p.{start_page + offset}")
-        blocks.extend(paragraphs)
+        blocks.extend(paragraph.text for paragraph in paragraphs)
     return blocks
 
 

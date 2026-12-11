@@ -123,6 +123,8 @@ class PaperPDF:
     # 1-based page number -> grid boxes of the tables read from that page.
     table_boxes: dict[int, list[Box]] = field(default_factory=dict)
     tagged_headings: bool = False  # heading levels come from the PDF structure tree
+    # 1-based page number -> normalized texts of standalone bold lines.
+    heading_lines: dict[int, set[str]] = field(default_factory=dict)
 
 
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:
@@ -573,7 +575,10 @@ def read_paper_pdf(path: Path) -> PaperPDF:
                     and not TABLE_CAPTION.match(text)
                     and _bold_heading(line)
                 ):
-                    paper.headings[text_key(text)] = 2
+                    key = text_key(text)
+                    paper.headings[key] = 2
+                    if not (TABLE_NOTE.match(text) or _FIGURE_CAPTION.match(text)):
+                        paper.heading_lines.setdefault(page.page_number, set()).add(key)
         tagged_levels: dict[str, int] = {}
         tagged = _tagged_content(pdf, tagged_levels)
         paper.headings.update(tagged_levels)
