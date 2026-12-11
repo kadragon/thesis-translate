@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import re
 import statistics
 import subprocess
@@ -12,10 +13,14 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from src.core.paper_pdf import TABLE_CAPTION, TABLE_NOTE, text_key
+from src.core.paper_pdf import TABLE_CAPTION, TABLE_NOTE, read_paper_pdf, text_key
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
+
+    from src.core.paper_pdf import PaperPDF
+
+logger = logging.getLogger(__name__)
 
 _INDENT = "  "
 _SENTENCE_END = (".", "?", "!", ":", '"', "'", "”", "’", ")")  # noqa: RUF001
@@ -33,6 +38,84 @@ _HEADER_BAND = 0.06
 _FOOTER_BAND = 0.92
 
 Box = tuple[float, float, float, float]  # x0, top, x1, bottom in PDF points
+
+
+class PDFExtractionError(RuntimeError):
+    """Poppler or its layout output could not be read."""
+
+
+class InsufficientTextLayerError(ValueError):
+    def __init__(self, blank_pages: int, total_pages: int) -> None:
+        self.blank_pages = blank_pages
+        self.total_pages = total_pages
+        super().__init__(f"{blank_pages}/{total_pages} pages have no text")
+
+
+def _read_extraction_metadata(pdf_path: str) -> PaperPDF | None:
+    path = Path(pdf_path)
+    if not path.is_file():
+        return None
+    try:
+        return read_paper_pdf(path)
+    except Exception as exc:  # an optional pre-pass: any failure skips it
+        logger.warning(
+            "표 위치를 읽지 못해 표 셀 제거와 소제목 분리를 건너뜁니다: %s", exc
+        )
+        return None
+
+
+def _blank_pages(pages: list[str]) -> int:
+    return sum(1 for page in pages if not page.strip())
+
+
+def extract_blocks(
+    pdf_path: str, *, first_pdf_page: int, start_page: int, compounds: Iterable[str]
+) -> list[str]:
+    """Extract translation blocks from a PDF, with page-local cleanup and headings.
+
+    Raise PDFExtractionError on a failed text read or invalid layout.
+    Raise InsufficientTextLayerError if the unfiltered text is mostly blank or missing.
+    Consume glossary compounds only after checking the text layer.
+    """
+    try:
+        paper = _read_extraction_metadata(pdf_path)
+        tables = paper.table_boxes if paper else {}
+        pages = split_pages(
+            extract_pdf_text(
+                pdf_path,
+                first_pdf_page=first_pdf_page,
+                tables={
+                    page - first_pdf_page: boxes
+                    for page, boxes in tables.items()
+                    if page >= first_pdf_page
+                },
+            )
+        )
+        # Cleanup can empty pages that have only tables or running heads and footers.
+        layer = (
+            split_pages(
+                extract_pdf_text(pdf_path, first_pdf_page=first_pdf_page, clean=False)
+            )
+            if _blank_pages(pages) * 2 > len(pages)
+            else pages
+        )
+    except (OSError, RuntimeError, subprocess.CalledProcessError, ET.ParseError) as exc:
+        stderr = getattr(exc, "stderr", None)
+        raise PDFExtractionError(stderr.strip() if stderr else str(exc)) from exc
+    blank = _blank_pages(layer)
+    if not layer or blank * 2 > len(layer):
+        raise InsufficientTextLayerError(blank, len(layer))
+    headings = paper.heading_lines if paper else {}
+    return build_blocks(
+        pages,
+        start_page=start_page,
+        compounds=compounds,
+        headings={
+            page - first_pdf_page: lines
+            for page, lines in headings.items()
+            if page >= first_pdf_page
+        },
+    )
 
 
 def extract_pdf_text(

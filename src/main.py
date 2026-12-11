@@ -5,10 +5,8 @@ from __future__ import annotations
 import argparse
 import logging
 import os
-import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
-from xml.etree.ElementTree import ParseError
 
 from src.core.alignment import (
     find_figure_ref_mismatches,
@@ -22,11 +20,10 @@ from src.core.alignment import (
     load_terms,
     read_blocks,
 )
-from src.core.paper_pdf import read_paper_pdf
 from src.core.pdf_extractor import (
-    build_blocks,
-    extract_pdf_text,
-    split_pages,
+    InsufficientTextLayerError,
+    PDFExtractionError,
+    extract_blocks,
     write_blocks,
 )
 from src.core.polish import remove_connective_commas
@@ -35,8 +32,9 @@ from src.utils.output_formatter import OutputFormatter
 from src.utils.rich_logging import configure_logging
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from src.core.alignment import TermEntry
-    from src.core.paper_pdf import PaperPDF
 
 logger = logging.getLogger(__name__)
 
@@ -66,30 +64,12 @@ def _sibling(source: str, suffix: str) -> Path:
     return path.with_name(f"{stem}{suffix}")
 
 
-def _compounds() -> list[str]:
+def _compounds() -> Iterator[str]:
     """Glossary terms for hyphen repair; extraction never fails on the glossary."""
     try:
-        return [entry["term"] for entry in load_terms([_glossary()])]
+        yield from (entry["term"] for entry in load_terms([_glossary()]))
     except ValueError as exc:
         logger.warning("용어 파일 오류(하이픈 복원에 쓰지 않음): %s", exc)
-        return []
-
-
-def _read_paper(pdf: str) -> PaperPDF | None:
-    """Read optional table grids and heading lines for text extraction."""
-    if not Path(pdf).is_file():
-        return None
-    try:
-        return read_paper_pdf(Path(pdf))
-    except Exception as exc:  # an optional pre-pass: any failure skips it
-        logger.warning(
-            "표 위치를 읽지 못해 표 셀 제거와 소제목 분리를 건너뜁니다: %s", exc
-        )
-        return None
-
-
-def _blank_pages(pages: list[str]) -> int:
-    return sum(1 for page in pages if not page.strip())
 
 
 def _extract(args: argparse.Namespace) -> int:
@@ -98,56 +78,23 @@ def _extract(args: argparse.Namespace) -> int:
         logger.error("%s 파일이 이미 있습니다. 덮어쓰려면 --force를 쓰세요.", output)
         return 1
 
-    first = args.first_pdf_page
     try:
-        paper = _read_paper(args.pdf)
-        tables = paper.table_boxes if paper else {}
-        pages = split_pages(
-            extract_pdf_text(
-                args.pdf,
-                first_pdf_page=first,
-                tables={
-                    page - first: boxes
-                    for page, boxes in tables.items()
-                    if page >= first
-                },
-            )
+        blocks = extract_blocks(
+            args.pdf,
+            first_pdf_page=args.first_pdf_page,
+            start_page=args.start_page,
+            compounds=_compounds(),
         )
-        # Cleanup can empty a text page (only a table or furniture on it), so a
-        # scan is judged from the unfiltered text layer.
-        layer = (
-            split_pages(extract_pdf_text(args.pdf, first_pdf_page=first, clean=False))
-            if _blank_pages(pages) * 2 > len(pages)
-            else pages
-        )
-    except (
-        FileNotFoundError,
-        RuntimeError,
-        OSError,
-        subprocess.CalledProcessError,
-        ParseError,
-    ) as exc:
-        # pdftotext's own message (encrypted, broken xref) says more than its exit code.
-        stderr = getattr(exc, "stderr", None)
-        logger.error("PDF 추출 실패: %s", stderr.strip() if stderr else exc)  # noqa: TRY400
-        return 1
-    blank = _blank_pages(layer)
-    if not layer or blank * 2 > len(layer):
-        logger.error(
+    except InsufficientTextLayerError as exc:
+        logger.error(  # noqa: TRY400
             "텍스트가 없는 쪽이 %d/%d쪽입니다. 스캔본으로 보이며 OCR이 필요합니다.",
-            blank,
-            len(layer),
+            exc.blank_pages,
+            exc.total_pages,
         )
         return 1
-    headings = paper.heading_lines if paper else {}
-    blocks = build_blocks(
-        pages,
-        start_page=args.start_page,
-        compounds=_compounds(),
-        headings={
-            page - first: lines for page, lines in headings.items() if page >= first
-        },
-    )
+    except PDFExtractionError as exc:
+        logger.error("PDF 추출 실패: %s", exc)  # noqa: TRY400
+        return 1
     write_blocks(blocks, output)
     logger.info("%d개 블록을 %s에 저장했습니다.", len(blocks), output)
     return 0

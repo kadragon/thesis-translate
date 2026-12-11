@@ -4,7 +4,7 @@
 
 | Path | Role | May import |
 |------|------|-----------|
-| `src/core/pdf_extractor.py` | `pdftotext -bbox-layout` → paragraph blocks with `p.N` markers | stdlib |
+| `src/core/pdf_extractor.py` | PDF metadata and `pdftotext -bbox-layout` → cleaned paragraph blocks with `p.N` markers, with text-layer checks | `core`, stdlib |
 | `src/core/alignment.py` | Block I/O and `verify` checks (structure, numbers, figure refs, terms) | stdlib |
 | `src/core/paper_pdf.py` | PDF bibliography, text headings, native table grids and references | stdlib, `pdfplumber` |
 | `src/core/hwpx_export.py` | Academic HWPX styling and assembly | `core`, stdlib, `python-hwpx` |
