@@ -182,6 +182,27 @@ def test_verify_warns_on_number_figure_and_term_problems(tmp_path, caplog):
     assert "unlearning → 언러닝 없음" in caplog.text
 
 
+@pytest.mark.parametrize(
+    ("translated", "exit_code", "warnings"),
+    [
+        (
+            "p.3\n5% 올랐다.\n",
+            0,
+            ["백분율 단위 불일치: p.3 #1: 5 percentage points → 5%"],
+        ),
+        ("p.3\n5%p 올랐다.\n", 0, []),
+        ("p.3\n5% 올랐다.\n문단 추가.\n", 1, []),
+        ("p.4\n5% 올랐다.\n", 1, []),
+    ],
+)
+def test_verify_percent_unit_warning(tmp_path, capsys, translated, exit_code, warnings):
+    src = _write(tmp_path / "paper_en.txt", "p.3\nRose 5 percentage points.\n")
+    dst = _write(tmp_path / "paper_ko.txt", translated)
+
+    assert main(["verify", src, dst]) == exit_code
+    assert capsys.readouterr().err.splitlines() == warnings
+
+
 def test_verify_uses_explicit_glossary_option(tmp_path, caplog):
     src = _write(tmp_path / "s.txt", "  p.1\n\n  A transformer.\n\n")
     dst = _write(tmp_path / "d.txt", "  p.1\n\n  변환기.\n\n")

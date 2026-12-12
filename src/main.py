@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -13,6 +14,7 @@ from src.core.alignment import (
     find_length_outliers,
     find_misalignments,
     find_number_mismatches,
+    find_percent_unit_mismatches,
     find_term_shadows,
     find_term_violations,
     find_untranslated,
@@ -124,6 +126,9 @@ def _verify(args: argparse.Namespace) -> int:
         logger.warning("길이 이상(누락 의심): %s", outlier)
     for mismatch in find_number_mismatches(source, translation):
         logger.warning("숫자 불일치: %s", mismatch)
+    for mismatch in find_percent_unit_mismatches(source, translation):
+        # Keep the full diagnostic on one line, independent of the log table width.
+        sys.stderr.write(f"백분율 단위 불일치: {mismatch}\n")
     for mismatch in find_figure_ref_mismatches(source, translation):
         logger.warning("그림·표 참조: %s", mismatch)
     for violation in find_term_violations(source, translation, terms):
