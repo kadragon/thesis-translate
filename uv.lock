@@ -1074,14 +1074,14 @@ wheels = [
 
 [[package]]
 name = "python-hwpx"
-version = "7.2.1"
+version = "7.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "lxml" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/7f/72/370189c090bc0eef9e171b3978e2e18d0d12f22aac9f0e138a2c3ec19d2a/python_hwpx-7.2.1.tar.gz", hash = "sha256:7d82f6759e58fb38f3583c94c64d7a617978daf66b89e62fcdfc36930b158b54", size = 1656748, upload-time = "2026-12-08T07:44:00.163Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/43/bf/cc0bac360cbf72068bb65c48b614b51d01478e954877e55ad78c75d0694b/python_hwpx-7.3.1.tar.gz", hash = "sha256:9936c08c16e0d15e8484e9f100cb25e2def8150257306293d2a918cee7e3149f", size = 1655706, upload-time = "2026-12-09T10:38:43.047Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/d5/05/998ae0351a2d8935cceeb3ef588dc38d40b342463ae643c1996ae1d59ef5/python_hwpx-7.2.1-py3-none-any.whl", hash = "sha256:fe31a901ff9071018db616c5395ca247bd243a8c2b542c5788c2d6d6fcfbb253", size = 1754560, upload-time = "2026-12-08T07:43:58.09Z" },
+    { url = "https://files.pythonhosted.org/packages/53/f9/e98cd72982db81f27b14fea40a34b48af2cb4b30c58603f8914d92ee50e2/python_hwpx-7.3.1-py3-none-any.whl", hash = "sha256:90b2edcc42b0e2d40f3c812939c393dc04d7aca7c1266100a4d1f83d12271b44", size = 1754968, upload-time = "2026-12-09T10:38:40.953Z" },
 ]
 
 [[package]]
