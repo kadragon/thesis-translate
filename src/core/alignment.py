@@ -19,6 +19,11 @@ _MIN_RATIO = 0.3
 _MIN_SOURCE_CHARS = 150
 # Thousands-grouped numbers stay whole; other commas (citation lists) split.
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?")
+_PERCENT_EXPRESSION = re.compile(
+    rf"(?<!\d)(?P<number>[+\-\u2212]?(?:{_NUMBER.pattern}|\.\d+))\s*"
+    r"(?:(?P<point>%p(?![a-z])|percentage\s+points?\b|퍼센트\s*포인트)|%|percent\b)",
+    re.IGNORECASE,
+)
 # (source pattern, Korean label) for figure/table references.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
@@ -133,6 +138,34 @@ def find_number_mismatches(source: list[str], translation: list[str]) -> list[st
         found.append(
             f"{label} #{index}: missing [{missing}], extra [{extra}]: {src[:60]}"
         )
+    return found
+
+
+def _percent_expressions(block: str) -> dict[tuple[str, str], list[str]]:
+    expressions: dict[tuple[str, str], list[str]] = {}
+    for match in _PERCENT_EXPRESSION.finditer(block):
+        unit = "%p" if match["point"] else "%"
+        expressions.setdefault((match["number"], unit), []).append(match[0])
+    return expressions
+
+
+def find_percent_unit_mismatches(
+    source: list[str], translation: list[str]
+) -> list[str]:
+    """Report opposite units on the same number in already-aligned paragraphs."""
+    found: list[str] = []
+    for label, index, src, dst in _labeled_pairs(source, translation):
+        src_units = _percent_expressions(src)
+        dst_units = _percent_expressions(dst)
+        for (number, unit), expressions in src_units.items():
+            other_unit = "%p" if unit == "%" else "%"
+            other_key = (number, other_unit)
+            # Match preserved units first, regardless of their order in the paragraph.
+            unmatched_src = expressions[len(dst_units.get((number, unit), [])) :]
+            preserved_other = len(src_units.get(other_key, []))
+            unmatched_dst = dst_units.get(other_key, [])[preserved_other:]
+            for src_expr, dst_expr in zip(unmatched_src, unmatched_dst, strict=False):
+                found.append(f"{label} #{index}: {src_expr} → {dst_expr}")
     return found
 
 

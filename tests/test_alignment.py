@@ -7,6 +7,7 @@ from src.core.alignment import (
     find_length_outliers,
     find_misalignments,
     find_number_mismatches,
+    find_percent_unit_mismatches,
     find_term_shadows,
     find_term_violations,
     find_untranslated,
@@ -106,6 +107,38 @@ def test_find_number_mismatches_ignores_spelled_out_numbers_written_as_digits():
     translation = ["p.1", "클래스 10개로 된 과제 20개."]
 
     assert find_number_mismatches(source, translation) == []
+
+
+@pytest.mark.parametrize(
+    ("source_text", "translation_text", "expected"),
+    [
+        ("Rose 5 percentage points.", "5% 올랐다.", ["5 percentage points → 5%"]),
+        ("Rose 5 percentage points.", "5%p 올랐다.", []),
+        ("Rose 1 percentage point.", "1퍼센트포인트 올랐다.", []),
+        ("Rose 5 percent.", "5% 올랐다.", []),
+        ("Rose 5%.", "5퍼센트포인트 올랐다.", ["5% → 5퍼센트포인트"]),
+        ("Rose 5 percent.", "6%p 올랐다.", []),
+        ("Rose 5 percentage points.", "5만큼 올랐다.", []),
+        ("5 percent and 5 percentage points.", "5%p 및 5%.", []),
+        (
+            "5 percent and 5 percentage points.",
+            "5% 및 5%.",
+            ["5 percentage points → 5%"],
+        ),
+        (
+            "Rose 2.5 PERCENTAGE POINTS.",
+            "2.5 % 올랐다.",
+            ["2.5 PERCENTAGE POINTS → 2.5 %"],
+        ),
+    ],
+)
+def test_find_percent_unit_mismatches(source_text, translation_text, expected):
+    source = ["p.1", "Title", "p.7", "Results", source_text]
+    translation = ["p.1", "제목", "p.7", "결과", translation_text]
+
+    assert find_percent_unit_mismatches(source, translation) == [
+        f"p.7 #2: {change}" for change in expected
+    ]
 
 
 def test_find_figure_ref_mismatches_handles_roman_and_uppercase_refs():
