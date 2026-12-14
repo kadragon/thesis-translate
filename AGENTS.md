@@ -7,7 +7,7 @@
 | `docs/runbook.md` | Setup, test/lint commands, bot deployment, env vars, known failures |
 | `docs/architecture.md` | Before touching module boundaries or building the Telegram bot (`src/bot/`) |
 | `.claude/skills/translate-paper/SKILL.md` | Translating a paper — the only translation procedure (CLI and bot) |
-| `backlog.md` | Queued work and open review findings |
+| GitHub issues labeled `task-queue` | Queued work and open review findings |
 
 ## Golden Principles
 
