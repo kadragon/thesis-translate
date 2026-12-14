@@ -562,7 +562,6 @@ def test_failed_upload_tells_the_user_where_the_file_is(tmp_path):
         "Write(./CLAUDE.local.md)",
         "Edit(./README.md)",
         "Write(./Dockerfile)",
-        "Edit(./backlog.md)",
         "Write(./.python-version)",
     ],
 )
@@ -570,6 +569,14 @@ def test_files_that_steer_later_runs_are_denied(rule):
     argv = build_claude_argv()
 
     assert rule in argv[argv.index("--disallowedTools") + 1 :]
+
+
+def test_retired_backlog_is_not_a_protected_path():
+    argv = build_claude_argv()
+    disallowed = argv[argv.index("--disallowedTools") + 1 :]
+
+    assert "Edit(./backlog.md)" not in disallowed
+    assert "Write(./backlog.md)" not in disallowed
 
 
 def test_run_in_group_kills_grandchildren_on_timeout(tmp_path):

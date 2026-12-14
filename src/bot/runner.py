@@ -73,7 +73,6 @@ PROTECTED_PATHS = (
     ".agents/**",
     "CLAUDE.local.md",
     "README.md",
-    "backlog.md",
     "Dockerfile",
     ".dockerignore",
     ".gitignore",
