@@ -322,7 +322,12 @@ def _write_outputs(tmp_path, stem="Lacy 2022"):
     return ko
 
 
-def test_verified_translation_is_exported_and_sent_as_hwpx_then_report(tmp_path):
+def test_verified_translation_is_exported_and_sent_as_hwpx_then_report(
+    tmp_path, monkeypatch
+):
+    # Distinct limits make a swapped or shared timeout visible.
+    monkeypatch.setattr("src.bot.runner.VERIFY_TIMEOUT_SECONDS", 11)
+    monkeypatch.setattr("src.bot.runner.EXPORT_TIMEOUT_SECONDS", 22)
     _write_outputs(tmp_path)
     run = FakeRun(
         _claude_ok("보고: 10쪽\n- unlearning → 탈학습\n"), _verify(0), _hwpx()
@@ -330,6 +335,16 @@ def test_verified_translation_is_exported_and_sent_as_hwpx_then_report(tmp_path)
     runner, notifier = _runner(tmp_path, run)
 
     runner(JOB)
+
+    for (argv, options), timeout in zip(run.calls[1:], (11, 22), strict=True):
+        assert argv[0] == sys.executable
+        assert options["input"] == ""
+        assert options["timeout"] == timeout
+        assert options["env"]["COLUMNS"] == "200"
+        assert options["capture_output"] is True
+        assert options["text"] is True
+        assert options["check"] is False
+        assert not {"user", "group", "extra_groups"}.intersection(options)
 
     argv, kwargs = run.calls[1]
     assert argv[-3:] == ["verify", "Lacy 2022_en.txt", "Lacy 2022_ko.txt"]
@@ -791,7 +806,11 @@ def test_isolated_job_verifies_and_sends_the_copied_output(tmp_path):
     ]
     assert argv[argv.index("-o") + 1] == str(space.work / "Lacy 2022_ko.hwpx")
     assert kwargs["cwd"] == out
-    assert kwargs["user"] == space.uid
+    assert (kwargs["user"], kwargs["group"], kwargs["extra_groups"]) == (
+        space.uid,
+        space.uid,
+        [],
+    )
     assert notifier.documents == [
         (OWNER, out / "Lacy 2022_ko.hwpx", "Lacy 2022.pdf 번역본")
     ]
