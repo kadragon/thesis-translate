@@ -509,6 +509,22 @@ class ClaudeRunner:
             return None
         return report
 
+    def _run_cli(
+        self, place: _Place, args: list[str], *, timeout: int
+    ) -> subprocess.CompletedProcess[str]:
+        """Run the project CLI without adding the job directory to sys.path."""
+        return self._run(
+            [sys.executable, "-P", "-m", "src.main", *args],
+            cwd=place.cwd,
+            input="",
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            env={**place.env, "COLUMNS": "200"},
+            check=False,
+            **place.ids,
+        )
+
     def _export_hwpx(
         self, job: Job, place: _Place, pdf: Path, output: Path
     ) -> Path | str:
@@ -516,23 +532,12 @@ class ClaudeRunner:
         source, target = f"{job.stem}_en.txt", f"{job.stem}_ko.txt"
         # Never send a file left by Claude or an earlier run as this export.
         output.unlink(missing_ok=True)
-        argv = [sys.executable, "-P", "-m", "src.main", "hwpx"]
-        argv += [str(pdf), source, target, "-o", str(output), "--force"]
+        args = ["hwpx", str(pdf), source, target, "-o", str(output), "--force"]
         tables = f"{job.stem}_tables_ko.json"
         if (place.cwd / tables).is_file():
-            argv += ["--tables", tables]
+            args += ["--tables", tables]
         try:
-            export = self._run(
-                argv,
-                cwd=place.cwd,
-                input="",
-                capture_output=True,
-                text=True,
-                timeout=EXPORT_TIMEOUT_SECONDS,
-                env={**place.env, "COLUMNS": "200"},
-                check=False,
-                **place.ids,
-            )
+            export = self._run_cli(place, args, timeout=EXPORT_TIMEOUT_SECONDS)
         except (subprocess.TimeoutExpired, OSError) as exc:
             return f"hwpx를 실행하지 못했습니다: {exc}"
         if export.returncode != 0 or not output.is_file():
@@ -557,16 +562,8 @@ class ClaudeRunner:
             self._fail(job, f"번역 파일이 만들어지지 않았습니다.\n\n{report}")
             return
         try:
-            verify = self._run(
-                [sys.executable, "-P", "-m", "src.main", "verify", source, target],
-                cwd=place.cwd,
-                input="",
-                capture_output=True,
-                text=True,
-                timeout=VERIFY_TIMEOUT_SECONDS,
-                env={**place.env, "COLUMNS": "200"},
-                check=False,
-                **place.ids,
+            verify = self._run_cli(
+                place, ["verify", source, target], timeout=VERIFY_TIMEOUT_SECONDS
             )
         except (subprocess.TimeoutExpired, OSError) as exc:
             self._fail(job, f"구조 검증(verify)을 실행하지 못했습니다: {exc}")
