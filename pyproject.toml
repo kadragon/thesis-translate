@@ -10,7 +10,7 @@ description = "Extract academic papers from PDF and verify Claude translations."
 dependencies = [
     "rich",
     "pre-commit==4.7.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
     "pdfplumber>=0.11.11,<0.12",
     "python-hwpx>=7.2.1,<8",
 ]
