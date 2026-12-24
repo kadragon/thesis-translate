@@ -31,9 +31,23 @@ echo success
 """
 
 
+def _env() -> dict[str, str]:
+    """The environment without inherited ``GIT_*`` variables.
+
+    Git exports ``GIT_DIR`` and ``GIT_INDEX_FILE`` to hooks run from a linked
+    worktree; passed on, they aim these tests at the real repository.
+    """
+    return {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+
+
 def _git(cwd: Path, *args: str) -> str:
     return subprocess.run(
-        ["git", *args], cwd=cwd, check=True, capture_output=True, text=True
+        ["git", *args],
+        cwd=cwd,
+        check=True,
+        capture_output=True,
+        text=True,
+        env=_env(),
     ).stdout.strip()
 
 
@@ -43,7 +57,7 @@ def server(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     if shutil.which("git") is None or shutil.which("bash") is None:
         pytest.skip("git and bash are required")
     env = {
-        **os.environ,
+        **_env(),
         "GIT_AUTHOR_NAME": "t",
         "GIT_AUTHOR_EMAIL": "t@example.com",
         "GIT_COMMITTER_NAME": "t",
@@ -53,8 +67,10 @@ def server(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     origin = tmp_path / "origin.git"
     work = tmp_path / "work"
     checkout = tmp_path / "checkout"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", origin], check=True)
-    subprocess.run(["git", "init", "-q", "-b", "main", work], check=True)
+    subprocess.run(
+        ["git", "init", "-q", "--bare", "-b", "main", origin], check=True, env=env
+    )
+    subprocess.run(["git", "init", "-q", "-b", "main", work], check=True, env=env)
     (work / "scripts").mkdir()
     shutil.copy(SCRIPT, work / "scripts" / "deploy.sh")
     (work / ".gitignore").write_text(".env\nglossary.json\n", encoding="utf-8")
