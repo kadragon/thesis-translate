@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
-from pdfplumber.utils import extract_text
+from pdfplumber.utils import extract_text, objects_to_bbox
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 if TYPE_CHECKING:
@@ -30,6 +30,9 @@ _CONTINUATION_PAGE_FRACTION = 0.20
 _PAGE_BREAK_SLACK = 50  # tables cut by one page break end about this close together
 _NOTE_LINE_ALIGNMENT = 8
 _NOTE_GAP_FRACTION = 0.6
+_GUTTER_BAND = (0.35, 0.65)  # page-width fractions where a second column can start
+_GUTTER_SLACK = 10  # text and grids of one column start about this close together
+_MIN_COLUMN_LINES = 3
 
 TABLE_CAPTION = re.compile(
     r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*|(?-i:[IVXLC]+))"
@@ -360,6 +363,94 @@ def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
     return " ".join(chunks)
 
 
+def _split_line(
+    line: dict[str, Any], gutter: float | None = None, *, every: bool = False
+) -> list[dict[str, Any]]:
+    """Split a line that joins the text of two columns.
+
+    pdfplumber joins all text at one height. Cut it only at gaps wider than the
+    text is high: before a table caption, at ``gutter``, or at ``every`` such gap.
+    """
+    # A ligature repeats its character object once per letter.
+    chars = sorted(
+        {id(char): char for char in line["chars"]}.values(), key=lambda c: c["x0"]
+    )
+    cuts = [0]
+    end = chars[0]["x1"] if chars else 0
+    for index, (before, char) in enumerate(pairwise(chars), 1):
+        height = max(c["bottom"] - c["top"] for c in (before, char))
+        if char["x0"] - end > height and (
+            every
+            or (gutter is not None and end <= gutter <= char["x0"] + _GUTTER_SLACK)
+            or TABLE_CAPTION.match(extract_text(chars[index:]))
+        ):
+            cuts.append(index)
+        end = max(end, char["x1"])
+    if len(cuts) == 1:
+        return [line]
+    parts = []
+    for start, stop in pairwise([*cuts, len(chars)]):
+        part = chars[start:stop]
+        x0, top, x1, bottom = objects_to_bbox(part)
+        text = " ".join(extract_text(part).split())
+        parts.append(
+            {
+                "text": text,
+                "x0": x0,
+                "top": top,
+                "x1": x1,
+                "bottom": bottom,
+                "chars": part,
+            }
+        )
+    return parts
+
+
+def _box(line: dict[str, Any]) -> Box:
+    return line["x0"], line["top"], line["x1"], line["bottom"]
+
+
+def _inside(line: dict[str, Any], box: Box) -> bool:
+    x0, top, x1, bottom = _box(line)
+    x, y = (x0 + x1) / 2, (top + bottom) / 2
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+
+def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float | None:
+    """Return where the right column of a two-column page starts, if it has one.
+
+    Text outside the grids shows it when more lines start there than run across
+    it. A page with little text shows it by a grid that stands right of another.
+    """
+    left, _, right, _ = page.bbox
+    low, high = (left + part * (right - left) for part in _GUTTER_BAND)
+    text = [
+        part
+        for line in lines
+        for part in _split_line(line, every=True)
+        if not any(_inside(part, box) for box in grids)
+    ]
+    starts: Counter[int] = Counter(
+        round(part["x0"]) for part in text if low < part["x0"] < high
+    )
+    if starts:
+        start, count = starts.most_common(1)[0]
+        across = sum(
+            part["x0"] < start - _GUTTER_SLACK and part["x1"] > start + _GUTTER_SLACK
+            for part in text
+        )
+        if count >= _MIN_COLUMN_LINES and count > across:
+            return start
+    return min(
+        (
+            box[0]
+            for box in grids
+            if low < box[0] < high and any(other[2] <= box[0] for other in grids)
+        ),
+        default=None,
+    )
+
+
 def _same_column(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2]
 
@@ -441,17 +532,23 @@ def _page_tables(
     known: Iterable[str],
 ) -> list[tuple[Box, Box, PaperTable]]:
     """Read captioned grids, and captionless ones at the page top with no number."""
+    found: list[tuple[Box, Box, PaperTable]] = []
+    lines = [part for line in lines for part in _split_line(line)]
+    if not previous and not any(
+        TABLE_CAPTION.fullmatch(line["text"]) for line in lines
+    ):
+        return found
+    grids = sorted(page.find_tables(), key=lambda value: value.bbox[1])
+    gutter = _gutter(page, lines, [grid.bbox for grid in grids])
+    lines = [part for line in lines for part in _split_line(line, gutter)]
     captions = [
         (line, m) for line in lines if (m := TABLE_CAPTION.fullmatch(line["text"]))
     ]
-    found: list[tuple[Box, Box, PaperTable]] = []
-    if not captions and not previous:
-        return found
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
     continuing = {table.number: table.rows[0] for _, table in previous}
-    for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
+    for grid in grids:
         left, top, right, bottom = grid.bbox
         # On a two-column page, only grids and captions in this grid's own column
         # count. A caption that spans both columns goes to the first grid below it.

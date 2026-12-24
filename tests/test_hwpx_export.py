@@ -712,6 +712,76 @@ def _caption(x: int, top: int, text: str) -> str:
     return f"BT /F1 12 Tf {x} {842 - top} Td ({text}) Tj ET\n"
 
 
+def _column_text(x: int, tops: range) -> str:
+    return "".join(_caption(x, top, "Body text of the column") for top in tops)
+
+
+@pytest.mark.parametrize(
+    ("stream", "captions"),
+    [
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _caption(310, 190, "Table 2. Right")
+            + _boxed_grid(310, 200, 550, 400, "e f g h"),
+            {"1": "Left", "2": "Right"},
+            id="two-captions",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 500, "a b c d")
+            # The first cells of the left grid stand at 340.
+            + _caption(310, 340, "Table 2. Right")
+            + _boxed_grid(310, 350, 550, 500, "e f g h"),
+            {"1": "Left", "2": "Right"},
+            id="caption-level-with-a-cell",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _column_text(310, range(160, 420, 15)),
+            {"1": "Left"},
+            id="caption-level-with-body-text-on-the-right",
+        ),
+        pytest.param(
+            _column_text(50, range(160, 420, 15))
+            + _caption(310, 190, "Table 1. Right")
+            + _boxed_grid(310, 200, 550, 400, "a b c d"),
+            {"1": "Right"},
+            id="caption-level-with-body-text-on-the-left",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. One caption that runs across both columns")
+            + _caption(330, 190, "of the whole page")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _boxed_grid(310, 205, 550, 405, "e f g h"),
+            {"1": "One caption that runs across both columns of the whole page"},
+            id="caption-across-both-columns",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1.")
+            + _caption(120, 190, "Set after a tab")
+            + _boxed_grid(120, 200, 500, 400, "a b c d")
+            + "".join(
+                _caption(50, top, "Body text that runs over the full width " * 2)
+                for top in range(420, 600, 15)
+            ),
+            {"1": "Set after a tab"},
+            id="wide-gap-in-one-column",
+        ),
+    ],
+)
+def test_reads_captions_that_share_a_line_with_the_other_column(
+    tmp_path: Path, stream: str, captions: dict[str, str]
+):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, stream)
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert {number: table.caption for number, table in tables.items()} == captions
+
+
 _LEFT = _caption(50, 490, "Table 1. Left") + _boxed_grid(50, 500, 290, 800, "H I a b")
 _RIGHT = _caption(310, 590, "Table 2. Right")
 
