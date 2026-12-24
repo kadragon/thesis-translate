@@ -179,7 +179,8 @@ First remove the English-style comma after connective endings (kr-style P14,
 uv run thesis-translate polish --commas "<stem>_ko.txt"
 ```
 
-Then invoke `Skill(prod:kr-style)` on `<stem>_ko.txt` and follow its loop. Its audit
+Then invoke the kr-style skill (`kr-style` locally, `prod:kr-style` in the bot container)
+on `<stem>_ko.txt` and follow its loop. Its audit
 caps are absolute (1–2 hits per rule), so a long paper rarely exits 0. Done means
 every remaining FAIL is a known false positive, and the report lists the remaining
 count per rule:
