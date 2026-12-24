@@ -33,6 +33,9 @@ _NOTE_GAP_FRACTION = 0.6
 _GUTTER_BAND = (0.35, 0.65)  # page-width fractions where a second column can start
 _GUTTER_SLACK = 10  # text and grids of one column start about this close together
 _MIN_COLUMN_LINES = 3
+_MIN_LINE_FRACTION = 0.15  # of the page width; parts of table notes are narrower
+_GRID_WEIGHT = 2  # lines of text that a grid across the page middle counts for
+_MAX_GRID_INDENT = 30
 _MAX_PAGE_PARTS = 2  # one part of a table in each column
 
 TABLE_CAPTION = re.compile(
@@ -451,13 +454,15 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
         for part in _split_line(line, every=True)
         if not any(_inside(part, box) for box in grids)
     ]
-    starts = Counter(round(x0) for x0, _, _, _ in text if low < x0 < high)
+    wide = _MIN_LINE_FRACTION * (right - left)
+    starts = Counter(
+        round(x0) for x0, _, x1, _ in text if low < x0 < high and x1 - x0 >= wide
+    )
     if starts:
         start, count = starts.most_common(1)[0]
-        # A grid across it outweighs the few aligned parts of spaced table notes.
         across = sum(
             box[0] < start - _GUTTER_SLACK and box[2] > start + _GUTTER_SLACK
-            for box in text + grids * _MIN_COLUMN_LINES
+            for box in text + grids * _GRID_WEIGHT
         )
         if count >= _MIN_COLUMN_LINES and count > across:
             return start
@@ -470,9 +475,10 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
     if not sides:
         return None
     start_of_grid, end_of_left = min(sides)
-    # The grid can be indented in its column.
+    # The grid can be indented in its column. Text further left is in the left one.
+    nearest = max(end_of_left, start_of_grid - _MAX_GRID_INDENT)
     return min(
-        (x0 for x0, _, _, _ in text if end_of_left < x0 <= start_of_grid),
+        (x0 for x0, _, _, _ in text if nearest < x0 <= start_of_grid),
         default=start_of_grid,
     )
 

@@ -872,6 +872,25 @@ _TWO_TABLES = (
             {"1": "", "2": "Right only"},
             id="below-an-indented-table",
         ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 190, 500, "a b c d")
+            + _caption(50, 515, "Note. * p < .05")
+            + _caption(200, 515, "** p < .01")
+            + _caption(310, 290, "Table 2. Right")
+            + _boxed_grid(310, 300, 550, 500, "e f g h"),
+            {"1": "* p < .05 ** p < .01", "2": ""},
+            id="spaced-note-below-a-narrow-table",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Wide")
+            + _boxed_grid(50, 200, 550, 400, "a b c d")
+            + _caption(50, 415, "Note. Left one")
+            + _caption(50, 429, "goes on")
+            + _column_text(310, range(415, 457, 14)),
+            {"1": "Left one goes on"},
+            id="beside-three-lines-below-a-table-across-both-columns",
+        ),
     ],
 )
 def test_reads_a_note_only_from_the_column_of_the_table(
