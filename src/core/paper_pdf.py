@@ -628,18 +628,21 @@ def _title(caption: str) -> str:
     return text_key(_CONTINUED_WORD.sub("", _CONTINUED_MARK.sub("", caption)))
 
 
-def _restarts(grid: Table, match: re.Match[str], original: PaperTable) -> bool:
+def _restarts(
+    grid: Table, match: re.Match[str], original: PaperTable, *, below_part: bool
+) -> bool:
     """Return whether a caption gives the number of ``original`` to a new table.
 
     A chapter or an appendix can start its table numbers again. A part of the same
-    table says so, repeats the header or the caption, or has only the number.
+    table says so, repeats the header or the caption, or has only the number. The
+    header proves nothing ``below_part``, a part of the table in the same column.
     """
     title = _title(match[2] or "")
     return (
         bool(title)
         and title != _title(original.caption)
         and not _marked(match)
-        and _table_grid(grid, "", "", "").rows[0] != original.rows[0]
+        and (below_part or _table_grid(grid, "", "", "").rows[0] != original.rows[0])
     )
 
 
@@ -689,19 +692,37 @@ def _page_tables(
     continuing = {table.number: table for _, table in previous}
     # Captioned grids of this page by number, to join a table that goes on in the
     # other column. The part on the right can stand higher and so be read first.
-    parts: dict[str, list[tuple[Box, list[str | None], bool]]] = defaultdict(list)
+    parts: dict[str, list[tuple[Box, PaperTable, bool]]] = defaultdict(list)
 
     def goes_on(grid: Table, match: re.Match[str]) -> bool:
-        number, marked = match[1], _marked(match)
+        number, marked, title = match[1], _marked(match), _title(match[2] or "")
+
+        def joins(table: PaperTable, *, marked: bool) -> bool:
+            # A part can also repeat the caption alone.
+            same_title = bool(title) and title == _title(table.caption)
+            return _continues(grid, table.rows[0], marked=marked or same_title)
+
         original = continuing.get(number)
-        if original and _continues(grid, original.rows[0], marked=marked):
+        if original and joins(original, marked=marked):
             return True
         # Two grids of one column with one number are not parts of one table.
         return not any(
             _same_column(box, grid.bbox) for box, _, _ in parts[number]
         ) and any(
-            _continues(grid, header, marked=marked or other_marked)
-            for _, header, other_marked in parts[number]
+            joins(table, marked=marked or other_marked)
+            for _, table, other_marked in parts[number]
+        )
+
+    def below_part(grid: Table, original: PaperTable) -> bool:
+        return any(
+            _same_column(box, grid.bbox)
+            and (
+                table.number == original.number
+                if table.number
+                else _continued_table(box, table.rows[0], previous, paired=False)
+                is original
+            )
+            for box, _, table in found
         )
 
     for grid in grids:
@@ -714,8 +735,8 @@ def _page_tables(
         )
         # Beside another grid, a number already read is a table only when it goes
         # on from the previous page or the other column: it says so, or repeats
-        # the header. A third grid with the number of a table that starts on this
-        # page and has two parts is an error, so it stays a match.
+        # the caption or the header. A third grid with the number of a table that
+        # starts on this page and has two parts is an error, so it stays a match.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         above = [
             (line, match)
@@ -741,9 +762,10 @@ def _page_tables(
         if matches:
             line, match = matches[-1]
             number, caption = match[1], match[2] or ""
+            original = continuing.get(number)
             if (
-                _restarts(grid, match, continuing[number])
-                if number in continuing
+                _restarts(grid, match, original, below_part=below_part(grid, original))
+                if original
                 else number in numbers and not goes_on(grid, match)
             ):
                 msg = f"PDF에 표 {number} 번호가 중복됩니다."
@@ -760,7 +782,7 @@ def _page_tables(
         )
         found.append((grid.bbox, area, table))
         if matches:
-            parts[number].append((grid.bbox, table.rows[0], _marked(match)))
+            parts[number].append((grid.bbox, table, _marked(match)))
     return found, [_box(line) for line, _ in captions if line not in claimed]
 
 
