@@ -6,7 +6,7 @@ import json
 import re
 from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING, Literal, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -211,6 +211,14 @@ def _read_term_file(path: Path) -> list[dict[str, str]]:
     except json.JSONDecodeError as exc:
         msg = f"{path}: {exc}"
         raise ValueError(msg) from exc
+    return check_term_entries(data, path)
+
+
+def check_term_entries(data: object, path: Path) -> list[dict[str, Any]]:
+    """Return ``data`` as term entries, extra keys kept.
+
+    Raises ``ValueError`` naming ``path`` when the shape is wrong.
+    """
     if not isinstance(data, list) or not all(
         isinstance(entry, dict)
         and isinstance(entry.get("term"), str)

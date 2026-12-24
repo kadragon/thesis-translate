@@ -12,7 +12,6 @@ from src.bot.glossary import (
     WRITE_FAILED,
     Glossary,
     handle_glossary_messages,
-    handle_glossary_text,
     parse_pairs,
 )
 
@@ -23,6 +22,12 @@ def _write(path, entries):
 
 def _read(path):
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _reply(text, glossary, bot_username=None):
+    """The reply chunks as one string, or ``None`` when ``text`` is not handled."""
+    replies = handle_glossary_messages(text, glossary, bot_username)
+    return None if replies is None else "\n".join(replies)
 
 
 @pytest.fixture
@@ -109,18 +114,29 @@ def test_no_change_does_not_rewrite_the_file(gpath):
 def test_malformed_file_is_never_overwritten(gpath):
     gpath.write_text("{not json", encoding="utf-8")
 
-    reply = handle_glossary_text("deskilling → 탈숙련", Glossary(gpath))
+    reply = _reply("deskilling → 탈숙련", Glossary(gpath))
 
     assert reply == READ_FAILED
     assert gpath.read_text(encoding="utf-8") == "{not json"
 
 
+@pytest.mark.parametrize(
+    "content", ['{"term": "a"}', "[1]", '[{"term": "a"}]', '[{"term": 1}]']
+)
+def test_wrong_shape_file_is_never_overwritten(gpath, caplog, content):
+    gpath.write_text(content, encoding="utf-8")
+
+    assert _reply("deskilling → 탈숙련", Glossary(gpath)) == READ_FAILED
+    assert gpath.read_text(encoding="utf-8") == content
+    assert f'{gpath}: expected [{{"term": ..., "translation": ...}}]' in caplog.text
+
+
 def test_plain_text_without_arrow_is_not_a_glossary_message(gpath):
-    assert handle_glossary_text("안녕", Glossary(gpath)) is None
+    assert _reply("안녕", Glossary(gpath)) is None
 
 
 def test_plain_arrow_lines_add_and_reply_lists_added_and_skipped(gpath):
-    reply = handle_glossary_text(
+    reply = _reply(
         "frames of reference → 준거 틀\nunlearning → 탈학습", Glossary(gpath)
     )
 
@@ -132,15 +148,13 @@ def test_plain_arrow_lines_add_and_reply_lists_added_and_skipped(gpath):
 
 
 def test_glossary_command_lists_entries(gpath):
-    reply = handle_glossary_text("/glossary", Glossary(gpath))
+    reply = _reply("/glossary", Glossary(gpath))
 
     assert reply == "용어집 1개:\nunlearning → 언러닝"
 
 
 def test_glossary_command_accepts_own_bot_mention_case_insensitively(gpath):
-    reply = handle_glossary_text(
-        "/glossary@Thesis_Bot", Glossary(gpath), bot_username="thesis_bot"
-    )
+    reply = _reply("/glossary@Thesis_Bot", Glossary(gpath), bot_username="thesis_bot")
 
     assert reply is not None
     assert "unlearning → 언러닝" in reply
@@ -204,7 +218,7 @@ def test_copy_to_skips_a_missing_glossary(tmp_path):
 
 
 def test_glossary_command_on_empty_glossary(tmp_path):
-    assert handle_glossary_text("/glossary", Glossary(tmp_path / "g.json")) == EMPTY
+    assert _reply("/glossary", Glossary(tmp_path / "g.json")) == EMPTY
 
 
 def test_long_glossary_is_split_under_the_message_limit(tmp_path):
@@ -223,9 +237,7 @@ def test_long_glossary_is_split_under_the_message_limit(tmp_path):
 
 
 def test_update_command_changes_and_reports(gpath):
-    reply = handle_glossary_text(
-        "/update unlearning → 탈학습\nnothing → 없음", Glossary(gpath)
-    )
+    reply = _reply("/update unlearning → 탈학습\nnothing → 없음", Glossary(gpath))
 
     assert reply is not None
     assert "unlearning: 언러닝 → 탈학습" in reply
@@ -234,14 +246,14 @@ def test_update_command_changes_and_reports(gpath):
 
 
 def test_update_command_without_pairs_shows_usage(gpath):
-    reply = handle_glossary_text("/update", Glossary(gpath))
+    reply = _reply("/update", Glossary(gpath))
 
     assert reply is not None
     assert "/update" in reply
 
 
 def test_delete_command_removes_lines_of_terms(gpath):
-    reply = handle_glossary_text("/delete unlearning\nnothing", Glossary(gpath))
+    reply = _reply("/delete unlearning\nnothing", Glossary(gpath))
 
     assert reply is not None
     assert "unlearning → 언러닝" in reply
@@ -250,13 +262,13 @@ def test_delete_command_removes_lines_of_terms(gpath):
 
 
 def test_delete_command_accepts_pasted_arrow_lines(gpath):
-    handle_glossary_text("/delete unlearning → 언러닝", Glossary(gpath))
+    _reply("/delete unlearning → 언러닝", Glossary(gpath))
 
     assert _read(gpath) == []
 
 
 def test_unknown_command_is_not_handled(gpath):
-    assert handle_glossary_text("/start", Glossary(gpath)) is None
+    assert _reply("/start", Glossary(gpath)) is None
 
 
 def test_edit_replies_are_split_under_the_message_limit(tmp_path):
@@ -287,7 +299,7 @@ def test_write_failure_restores_file_and_says_save_failed(gpath, monkeypatch, ca
 
     monkeypatch.setattr(Path, "write_text", failing_write)
 
-    reply = handle_glossary_text("deskilling → 탈숙련", Glossary(gpath))
+    reply = _reply("deskilling → 탈숙련", Glossary(gpath))
 
     assert reply == WRITE_FAILED
     assert gpath.read_text(encoding="utf-8") == original
@@ -321,6 +333,6 @@ def test_parse_pairs_strips_list_markers_and_markdown():
 
 
 def test_delete_strips_markdown_from_terms(gpath):
-    handle_glossary_text("/delete - **unlearning**", Glossary(gpath))
+    _reply("/delete - **unlearning**", Glossary(gpath))
 
     assert _read(gpath) == []
