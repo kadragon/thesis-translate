@@ -13,6 +13,8 @@ import re
 import threading
 from typing import TYPE_CHECKING, Any
 
+from src.core.alignment import check_term_entries
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -92,16 +94,7 @@ class Glossary:
         if not self.path.is_file():
             return [], None
         text = self.path.read_text(encoding="utf-8")
-        data = json.loads(text)
-        if not isinstance(data, list) or not all(
-            isinstance(e, dict)
-            and isinstance(e.get("term"), str)
-            and isinstance(e.get("translation"), str)
-            for e in data
-        ):
-            msg = f'{self.path}: expected [{{"term": ..., "translation": ...}}]'
-            raise ValueError(msg)
-        return data, text
+        return check_term_entries(json.loads(text), self.path), text
 
     def entries(self) -> list[Entry]:
         with self.lock:

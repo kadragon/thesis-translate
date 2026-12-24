@@ -120,6 +120,17 @@ def test_malformed_file_is_never_overwritten(gpath):
     assert gpath.read_text(encoding="utf-8") == "{not json"
 
 
+@pytest.mark.parametrize(
+    "content", ['{"term": "a"}', "[1]", '[{"term": "a"}]', '[{"term": 1}]']
+)
+def test_wrong_shape_file_is_never_overwritten(gpath, caplog, content):
+    gpath.write_text(content, encoding="utf-8")
+
+    assert _reply("deskilling → 탈숙련", Glossary(gpath)) == READ_FAILED
+    assert gpath.read_text(encoding="utf-8") == content
+    assert f'{gpath}: expected [{{"term": ..., "translation": ...}}]' in caplog.text
+
+
 def test_plain_text_without_arrow_is_not_a_glossary_message(gpath):
     assert _reply("안녕", Glossary(gpath)) is None
 
