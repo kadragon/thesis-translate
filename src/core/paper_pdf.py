@@ -44,6 +44,11 @@ TABLE_CAPTION = re.compile(
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
+# A mark after the caption, or in place of it: "Table 1. Results (continued)".
+_CONTINUED_CAPTION = re.compile(
+    r"\b(?:continued|cont|continuaci[oó]n|계속)\b(?:\s+(?:from|on)\b.*\bpage\b.*)?\W*$",
+    re.IGNORECASE,
+)
 _TABLE_LABEL = re.compile(
     r"\b(?:table|tabla|tabela|표)\s+(?:\d|(?-i:[IVXLC]))", re.IGNORECASE
 )
@@ -549,11 +554,28 @@ def _captioned_tables(
 
 def _marked(caption: re.Match[str]) -> bool:
     # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
-    return caption.string[caption.end(1) :].lstrip().startswith("(")
+    return caption.string[caption.end(1) :].lstrip().startswith("(") or bool(
+        _CONTINUED_CAPTION.search(caption[2] or "")
+    )
 
 
-def _continues(grid: Table, header: list[str | None] | None, *, marked: bool) -> bool:
-    if header is None or len(header) != len(grid.columns):
+def _restarts(grid: Table, match: re.Match[str], original: PaperTable) -> bool:
+    """Return whether a caption gives the number of ``original`` to a new table.
+
+    A chapter or an appendix can start its table numbers again. A part of the same
+    table says so, repeats the header or the caption, or has only the number.
+    """
+    caption = text_key(match[2] or "")
+    return (
+        bool(caption)
+        and caption != text_key(_CONTINUED_CAPTION.sub("", original.caption))
+        and not _marked(match)
+        and _table_grid(grid, "", "", "").rows[0] != original.rows[0]
+    )
+
+
+def _continues(grid: Table, header: list[str | None], *, marked: bool) -> bool:
+    if len(header) != len(grid.columns):
         return False
     return marked or _table_grid(grid, "", "", "").rows[0] == header
 
@@ -592,14 +614,15 @@ def _page_tables(
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
-    continuing = {table.number: table.rows[0] for _, table in previous}
+    continuing = {table.number: table for _, table in previous}
     # Captioned grids of this page by number, to join a table that goes on in the
     # other column. The part on the right can stand higher and so be read first.
     parts: dict[str, list[tuple[Box, list[str | None], bool]]] = defaultdict(list)
 
     def goes_on(grid: Table, match: re.Match[str]) -> bool:
         number, marked = match[1], _marked(match)
-        if _continues(grid, continuing.get(number), marked=marked):
+        original = continuing.get(number)
+        if original and _continues(grid, original.rows[0], marked=marked):
             return True
         # Two grids of one column with one number are not parts of one table.
         return not any(
@@ -643,9 +666,9 @@ def _page_tables(
             line, match = matches[-1]
             number, caption = match[1], match[2] or ""
             if (
-                number in numbers
-                and number not in continuing
-                and not goes_on(grid, match)
+                _restarts(grid, match, continuing[number])
+                if number in continuing
+                else number in numbers and not goes_on(grid, match)
             ):
                 msg = f"PDF에 표 {number} 번호가 중복됩니다."
                 raise ValueError(msg)

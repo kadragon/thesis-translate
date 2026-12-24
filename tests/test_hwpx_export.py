@@ -1098,6 +1098,59 @@ def test_continues_tables_from_a_page_with_two_columns(
     } == rows
 
 
+@pytest.mark.parametrize("caption", ["Table 1. Appendix", "Table 1. Left over"])
+def test_restarted_number_on_the_next_page_is_an_error(tmp_path: Path, caption: str):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _LEFT,
+        _caption(50, 30, caption) + _boxed_grid(50, 40, 290, 140, "X Y c d"),
+    )
+
+    with pytest.raises(ValueError, match="표 1 번호가 중복"):
+        read_paper_pdf(pdf)
+
+
+@pytest.mark.parametrize(
+    ("caption", "cells"),
+    [
+        pytest.param(r"Table 1 \(continued\)", "v w x y", id="mark"),
+        pytest.param(r"Table 1. Left \(continued\)", "v w x y", id="mark-at-the-end"),
+        pytest.param("Table 1. Continued", "v w x y", id="mark-for-a-caption"),
+        pytest.param(
+            "Table 1 - continued from previous page", "v w x y", id="mark-with-page"
+        ),
+        pytest.param("Table 1. Left", "v w x y", id="same-caption"),
+        pytest.param("Table 1", "v w x y", id="bare-number"),
+        pytest.param("Table 1. Other", "H I x y", id="same-header"),
+    ],
+)
+def test_captioned_part_on_the_next_page_joins(
+    tmp_path: Path, caption: str, cells: str
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf, _LEFT, _caption(50, 30, caption) + _boxed_grid(50, 40, 290, 140, cells)
+    )
+
+    (table,) = read_paper_pdf(pdf).tables.values()
+
+    assert table.caption == "Left"
+    assert table.rows[-1] == ["x", "y"]
+
+
+def test_part_after_a_caption_continued_on_the_next_page_joins(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _caption(50, 490, r"Table 1. Left \(continued on next page\)")
+        + _boxed_grid(50, 500, 290, 800, "H I a b"),
+        _caption(50, 30, "Table 1. Left") + _boxed_grid(50, 40, 290, 140, "v w x y"),
+    )
+
+    assert read_paper_pdf(pdf).tables["1"].rows[-1] == ["x", "y"]
+
+
 def test_number_repeated_in_the_other_column_does_not_fail_the_paper(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     _one_page_pdf(
