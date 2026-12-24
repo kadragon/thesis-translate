@@ -891,6 +891,33 @@ _TWO_TABLES = (
             {"1": "Left one goes on"},
             id="beside-three-lines-below-a-table-across-both-columns",
         ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Wide")
+            + _boxed_grid(50, 200, 550, 400, "a b c d")
+            + _caption(50, 415, "Note. Left one")
+            + _caption(50, 429, "goes on")
+            + _column_text(310, range(415, 471, 28))
+            + _caption(310, 429, "Results")
+            + _caption(310, 457, "Discussion"),
+            {"1": "Left one goes on"},
+            id="beside-short-lines-below-a-table-across-both-columns",
+        ),
+        pytest.param(
+            # No line starts at 240 alone, so these are parts of the note.
+            _caption(50, 190, "Table 1. Narrow")
+            + _boxed_grid(50, 200, 220, 400, "a b c d")
+            + _caption(50, 415, "Note. * p < .05")
+            + _caption(240, 415, "** p < .01, two-tailed test")
+            + _caption(50, 429, "a First group")
+            + _caption(240, 429, "b Second group of learners")
+            + _caption(50, 443, "c Third")
+            + _caption(240, 443, "d Fourth"),
+            {
+                "1": "* p < .05 ** p < .01, two-tailed test a First group "
+                "b Second group of learners c Third d Fourth"
+            },
+            id="spaced-note-with-long-and-short-parts",
+        ),
     ],
 )
 def test_reads_a_note_only_from_the_column_of_the_table(

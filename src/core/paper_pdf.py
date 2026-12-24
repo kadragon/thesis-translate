@@ -33,6 +33,7 @@ _NOTE_GAP_FRACTION = 0.6
 _GUTTER_BAND = (0.35, 0.65)  # page-width fractions where a second column can start
 _GUTTER_SLACK = 10  # text and grids of one column start about this close together
 _MIN_COLUMN_LINES = 3
+_MIN_WIDE_LINES = 2  # of the lines of a column with short ones
 _MIN_LINE_FRACTION = 0.15  # of the page width; parts of table notes are narrower
 _GRID_WEIGHT = 2  # lines of text that a grid across the page middle counts for
 _MAX_GRID_INDENT = 30
@@ -449,28 +450,35 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
     """Return where the right column of a two-column page starts, if it has one.
 
     Text outside the grids shows it when more lines start there than run across
-    it. A page with little text shows it by a grid that stands right of another.
+    it. A page with little text shows it by a grid that stands right of another, or
+    by lines of which some are too short to tell them from parts of a table note.
     """
     left, _, right, _ = page.bbox
     low, high = (left + part * (right - left) for part in _GUTTER_BAND)
+    split = [_split_line(line, every=True) for line in lines]
     text = [
         _box(part)
-        for line in lines
-        for part in _split_line(line, every=True)
+        for parts in split
+        for part in parts
         if not any(_inside(part, box) for box in grids)
     ]
     wide = _MIN_LINE_FRACTION * (right - left)
     starts = Counter(
         round(x0) for x0, _, x1, _ in text if low < x0 < high and x1 - x0 >= wide
     )
-    if starts:
-        start, count = starts.most_common(1)[0]
+
+    def most_common(counts: Counter[int]) -> int | None:
+        if not counts:
+            return None
+        start, count = counts.most_common(1)[0]
         across = sum(
             box[0] < start - _GUTTER_SLACK and box[2] > start + _GUTTER_SLACK
             for box in text + grids * _GRID_WEIGHT
         )
-        if count >= _MIN_COLUMN_LINES and count > across:
-            return start
+        return start if count >= _MIN_COLUMN_LINES and count > across else None
+
+    if (start := most_common(starts)) is not None:
+        return start
     sides = [
         (box[0], max(ends))
         for box in grids
@@ -478,7 +486,14 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
         and (ends := [other[2] for other in grids if other[2] <= box[0]])
     ]
     if not sides:
-        return None
+        # Parts of a note always follow other text of their line.
+        alone = {round(line["x0"]) for line, *more in split if not more}
+        columns = {
+            x0 for x0, count in starts.items() if count >= _MIN_WIDE_LINES
+        } & alone
+        return most_common(
+            Counter(x for x0, _, _, _ in text if (x := round(x0)) in columns)
+        )
     start_of_grid, end_of_left = min(sides)
     # The grid can be indented in its column. Text further left is in the left one.
     nearest = max(end_of_left, start_of_grid - _MAX_GRID_INDENT)
