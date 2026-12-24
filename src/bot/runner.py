@@ -327,6 +327,15 @@ def _parse_result(stdout: str) -> dict[str, Any]:
     return payload if isinstance(payload, dict) else {}
 
 
+def _remove_old_hwpx(path: Path) -> str | None:
+    """Delete a leftover export; return why it failed, or ``None`` when it is gone."""
+    try:
+        path.unlink(missing_ok=True)
+    except OSError as exc:
+        return f"이전 HWPX 파일을 지우지 못했습니다: {exc}"
+    return None
+
+
 class ClaudeRunner:
     """Callable used as the ``JobQueue`` runner."""
 
@@ -410,14 +419,15 @@ class ClaudeRunner:
                 # verified copies and writes into the job workdir; only the
                 # finished file is copied out.
                 result = outputs / f"{job.stem}_ko.hwpx"
-                result.unlink(missing_ok=True)
+                if error := _remove_old_hwpx(result):
+                    return error
                 built = space.work / result.name
-                error = self._export_hwpx(
+                exported = self._export_hwpx(
                     job, verified, space.work / local.pdf_path, built
                 )
                 sweep()
-                if isinstance(error, str):
-                    return error
+                if isinstance(exported, str):
+                    return exported
                 try:
                     isolation.collect(space, job.stem, ("_ko.hwpx",))
                 except OSError as exc:
@@ -534,7 +544,8 @@ class ClaudeRunner:
         """Build ``output`` from the verified text; return it, or why it failed."""
         source, target = f"{job.stem}_en.txt", f"{job.stem}_ko.txt"
         # Never send a file left by Claude or an earlier run as this export.
-        output.unlink(missing_ok=True)
+        if error := _remove_old_hwpx(output):
+            return error
         args = ["hwpx", str(pdf), source, target, "-o", str(output), "--force"]
         tables = f"{job.stem}_tables_ko.json"
         if (place.cwd / tables).is_file():
