@@ -47,7 +47,8 @@ TABLE_CAPTION = re.compile(
 )
 # A mark after the caption, or in place of it: "Table 1. Results (continued)".
 _CONTINUED_CAPTION = re.compile(
-    r"\b(?:continued|cont|continuaci[oó]n|계속)\b(?:\s+(?:from|on)\b.*\bpage\b.*)?\W*$",
+    r"\b(?:cont(?:['\u2019]?d|inued|inuation|inuaci[oó]n|inuação)?|concluded|계속)\b"
+    r"(?:\W+(?:from|on)\b.*\bp(?:age|p)?\b.*)?\W*$",
     re.IGNORECASE,
 )
 _TABLE_LABEL = re.compile(
@@ -487,7 +488,11 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
     ]
     if not sides:
         # Parts of a note always follow other text of their line.
-        alone = {round(line["x0"]) for line, *more in split if not more}
+        alone = {
+            round(line["x0"])
+            for line, *more in split
+            if not more and not any(_inside(line, box) for box in grids)
+        }
         columns = {
             x0 for x0, count in starts.items() if count >= _MIN_WIDE_LINES
         } & alone

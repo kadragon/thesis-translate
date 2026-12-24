@@ -927,6 +927,26 @@ _TWO_TABLES = (
             },
             id="spaced-note-with-long-and-short-parts",
         ),
+        pytest.param(
+            # The text in the box at 240 stands alone, but is in a grid.
+            _caption(50, 190, "Table 1. Narrow")
+            + _boxed_grid(50, 200, 220, 400, "a b c d")
+            + _caption(50, 415, "Note. * p < .05")
+            + _caption(240, 415, "** p < .01, two-tailed test")
+            + _caption(50, 429, "a First group")
+            + _caption(240, 429, "b Second group of learners")
+            + _caption(50, 443, "c Third")
+            + _caption(240, 443, "d Fourth")
+            + _caption(50, 590, "Table 2. Boxes")
+            + "50 42 480 200 re S\n230 42 m 230 242 l S\n"
+            + _caption(240, 700, "Alone in its cell"),
+            {
+                "1": "* p < .05 ** p < .01, two-tailed test a First group "
+                "b Second group of learners c Third d Fourth",
+                "2": "",
+            },
+            id="spaced-note-above-a-cell-at-the-same-place",
+        ),
     ],
 )
 def test_reads_a_note_only_from_the_column_of_the_table(
@@ -1153,6 +1173,13 @@ def test_restarted_number_on_the_next_page_is_an_error(tmp_path: Path, caption: 
         pytest.param(r"Table 1 \(continued\)", "v w x y", id="mark"),
         pytest.param(r"Table 1. Left \(continued\)", "v w x y", id="mark-at-the-end"),
         pytest.param("Table 1. Continued", "v w x y", id="mark-for-a-caption"),
+        # The standard encoding shows this apostrophe as a curly one.
+        pytest.param(r"Table 1. Left \(cont'd\)", "v w x y", id="short-mark"),
+        pytest.param("Table 1. Left, contd.", "v w x y", id="short-mark-in-one-word"),
+        pytest.param(
+            r"Table 1. Left \(continued from p. 3\)", "v w x y", id="mark-with-p"
+        ),
+        pytest.param(r"Table 1. Left \(concluded\)", "v w x y", id="last-part"),
         pytest.param(
             "Table 1 - continued from previous page", "v w x y", id="mark-with-page"
         ),
