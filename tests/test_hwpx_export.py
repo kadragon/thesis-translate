@@ -609,15 +609,21 @@ def test_heading_levels_keep_tagged_levels():
     assert heading_levels(sources, "", headings, tagged=True) == [1, 2, 2, 0]
 
 
-def _one_page_pdf(path: Path, stream: str) -> None:
+def _pages_pdf(path: Path, *streams: str) -> None:
+    first = 4  # object number of the first page; each page is followed by its stream
+    kids = " ".join(f"{first + 2 * index} 0 R" for index in range(len(streams)))
     elements = [
         b"<< /Type /Catalog /Pages 2 0 R >>",
-        b"<< /Type /Pages /Kids [4 0 R] /Count 1 >>",
+        f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-        b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
-        b"/Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>",
-        f"<< /Length {len(stream)} >>\nstream\n{stream}endstream".encode(),
     ]
+    for index, stream in enumerate(streams):
+        elements += [
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
+            b"/Resources << /Font << /F1 3 0 R >> >> "
+            + f"/Contents {first + 2 * index + 1} 0 R >>".encode(),
+            f"<< /Length {len(stream)} >>\nstream\n{stream}endstream".encode(),
+        ]
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = []
     for index, obj in enumerate(elements, 1):
@@ -629,6 +635,10 @@ def _one_page_pdf(path: Path, stream: str) -> None:
     pdf += f"trailer\n<< /Size {len(elements) + 1} /Root 1 0 R >>\n".encode()
     pdf += f"startxref\n{xref}\n%%EOF\n".encode()
     path.write_bytes(pdf)
+
+
+def _one_page_pdf(path: Path, stream: str) -> None:
+    _pages_pdf(path, stream)
 
 
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
@@ -695,6 +705,113 @@ def test_caption_over_two_side_by_side_grids_claims_only_the_first(tmp_path: Pat
     paper = read_paper_pdf(pdf)
 
     assert paper.tables["1"].rows == [["a", "b"], ["c", "d"]]
+    assert len(paper.table_boxes[1]) == 1
+
+
+def _caption(x: int, top: int, text: str) -> str:
+    return f"BT /F1 12 Tf {x} {842 - top} Td ({text}) Tj ET\n"
+
+
+_LEFT = _caption(50, 490, "Table 1. Left") + _boxed_grid(50, 500, 290, 800, "H I a b")
+_RIGHT = _caption(310, 590, "Table 2. Right")
+
+
+@pytest.mark.parametrize(
+    ("first_page", "second_page", "rows"),
+    [
+        pytest.param(
+            _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 750, "J K c d"),
+            _boxed_grid(50, 40, 290, 140, "H I x y"),
+            {"1": ["H I", "a b", "x y"], "2": ["J K", "c d"]},
+            id="left",
+        ),
+        pytest.param(
+            _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 750, "J K c d"),
+            _boxed_grid(310, 40, 550, 140, "J K x y"),
+            {"1": ["H I", "a b"], "2": ["J K", "c d", "x y"]},
+            id="right",
+        ),
+        pytest.param(
+            _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 790, "J K c d"),
+            _boxed_grid(50, 40, 290, 140, "H I x y")
+            + _boxed_grid(310, 45, 550, 145, "J K z w"),
+            {"1": ["H I", "a b", "x y"], "2": ["J K", "c d", "z w"]},
+            id="both",
+        ),
+        pytest.param(
+            _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 790, "H I c d"),
+            _boxed_grid(50, 40, 290, 140, "H I x y")
+            + _boxed_grid(310, 45, 550, 145, "H I z w"),
+            {"1": ["H I", "a b", "x y"], "2": ["H I", "c d", "z w"]},
+            id="both-with-the-same-header",
+        ),
+        pytest.param(
+            _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 700, "H I c d"),
+            _boxed_grid(310, 40, 550, 140, "H I x y"),
+            {"1": ["H I", "a b", "x y"], "2": ["H I", "c d"]},
+            id="same-header-only-the-lowest-table-was-cut",
+        ),
+        pytest.param(
+            _LEFT
+            + _RIGHT
+            + _boxed_grid(310, 600, 550, 680, "J K c d")
+            + _caption(310, 705, "Table 3. Last")
+            + _boxed_grid(310, 715, 550, 795, "L M e f"),
+            _boxed_grid(50, 40, 290, 140, "H I x y")
+            + _boxed_grid(310, 45, 550, 145, "L M z w"),
+            {
+                "1": ["H I", "a b", "x y"],
+                "2": ["J K", "c d"],
+                "3": ["L M", "e f", "z w"],
+            },
+            id="three-tables",
+        ),
+        pytest.param(
+            _LEFT
+            + _RIGHT
+            + _boxed_grid(310, 600, 550, 680, "J K c d")
+            + _caption(310, 705, "Table 3. Last")
+            + _boxed_grid(310, 715, 550, 795, "L M e f"),
+            _boxed_grid(310, 40, 550, 140, "J K x y"),
+            {"1": ["H I", "a b"], "2": ["J K", "c d", "x y"], "3": ["L M", "e f"]},
+            id="three-tables-the-middle-one-continues",
+        ),
+        pytest.param(
+            _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 750, "J K c d"),
+            _caption(50, 30, r"Table 1 \(continued\)")
+            + _boxed_grid(50, 40, 290, 140, "H I x y"),
+            {"1": ["H I", "a b", "x y"], "2": ["J K", "c d"]},
+            id="left-with-a-continued-caption",
+        ),
+    ],
+)
+def test_continues_tables_from_a_page_with_two_columns(
+    tmp_path: Path, first_page: str, second_page: str, rows: dict[str, list[str]]
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(pdf, first_page, second_page)
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert {
+        number: [" ".join(map(str, row)) for row in table.rows]
+        for number, table in tables.items()
+    } == rows
+
+
+def test_number_repeated_in_the_other_column_does_not_fail_the_paper(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(
+        pdf,
+        _LEFT
+        + _caption(310, 590, r"Table 1 \(continued\)")
+        + _boxed_grid(310, 600, 550, 750, "H I c d"),
+    )
+
+    paper = read_paper_pdf(pdf)
+
+    # The second part is left out of the table, so its text must stay in the paper.
+    assert paper.tables["1"].rows == [["H", "I"], ["a", "b"]]
     assert len(paper.table_boxes[1]) == 1
 
 
