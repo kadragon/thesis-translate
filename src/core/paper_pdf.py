@@ -367,21 +367,29 @@ def _captioned_tables(
     ]
     if not captions and previous is None:
         return
-    previous_bottom = page.bbox[1]
+    earlier: list[Box] = []
+    claimed: list[dict[str, Any]] = []
     for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
         left, top, right, bottom = grid.bbox
-        # A caption in the other column of a two-column page is not this grid's.
+        # On a two-column page, only grids and captions in this grid's own column
+        # count. A caption that spans both columns goes to the first grid below it.
+        previous_bottom = max(
+            (box[3] for box in earlier if box[0] < right and box[2] > left),
+            default=page.bbox[1],
+        )
         matches = [
-            match
+            (line, match)
             for line, match in captions
-            if previous_bottom <= line["top"] < top
+            if line not in claimed
+            and previous_bottom <= line["top"] < top
             and top - line["bottom"] <= _MAX_CAPTION_GAP
             and line["x0"] < right
             and line["x1"] > left
         ]
-        previous_bottom = bottom
+        earlier.append(grid.bbox)
         if matches:
-            match = matches[-1]
+            line, match = matches[-1]
+            claimed.append(line)
             yield (
                 grid.bbox,
                 _table_grid(grid, match[1], match[2] or "", _table_note(lines, bottom)),

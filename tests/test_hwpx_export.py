@@ -635,6 +635,56 @@ def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     assert paper.table_boxes == {}
 
 
+def _boxed_grid(x0: int, top: int, x1: int, bottom: int, cells: str) -> str:
+    """Draw a 2x2 grid; ``cells`` is four words, coordinates count from the top."""
+    low, high = 842 - bottom, 842 - top
+    middle_x, middle_y = (x0 + x1) // 2, (low + high) // 2
+    stream = (
+        f"{x0} {low} {x1 - x0} {high - low} re S\n"
+        f"{middle_x} {low} m {middle_x} {high} l S\n"
+        f"{x0} {middle_y} m {x1} {middle_y} l S\n"
+    )
+    spots = [(x, y) for y in (middle_y, low) for x in (x0, middle_x)]
+    for (x, y), word in zip(spots, cells.split(), strict=True):
+        stream += f"BT /F1 10 Tf {x + 10} {y + 10} Td ({word}) Tj ET\n"
+    return stream
+
+
+def test_reads_both_tables_side_by_side_in_two_columns(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(
+        pdf,
+        "BT /F1 12 Tf 50 652 Td (Table 1. Left) Tj ET\n"
+        + _boxed_grid(50, 200, 290, 500, "a b c d")
+        + "BT /F1 12 Tf 310 552 Td (Table 2. Right) Tj ET\n"
+        + _boxed_grid(310, 300, 550, 450, "e f g h"),
+    )
+
+    paper = read_paper_pdf(pdf)
+
+    assert {number: table.rows for number, table in paper.tables.items()} == {
+        "1": [["a", "b"], ["c", "d"]],
+        "2": [["e", "f"], ["g", "h"]],
+    }
+    assert paper.tables["2"].caption == "Right"
+
+
+def test_caption_over_two_side_by_side_grids_claims_only_the_first(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(
+        pdf,
+        "BT /F1 12 Tf 50 652 Td "
+        "(Table 1. One caption that runs across both columns of the whole page) Tj ET\n"
+        + _boxed_grid(50, 200, 290, 400, "a b c d")
+        + _boxed_grid(310, 205, 550, 405, "e f g h"),
+    )
+
+    paper = read_paper_pdf(pdf)
+
+    assert paper.tables["1"].rows == [["a", "b"], ["c", "d"]]
+    assert len(paper.table_boxes[1]) == 1
+
+
 def _squeezed(text: str) -> str:
     """Drop whitespace so wrapped console log lines still match."""
     return "".join(text.split())
