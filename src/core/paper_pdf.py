@@ -384,7 +384,11 @@ def _continued_table(
     cut_below = lowest[0][1]
     if not paired:
         cut_below = max(cut_below, lowest[0][3] - _PAGE_BREAK_SLACK)
-    cut = [lowest, *(item for item in matches if item[0][3] > cut_below)]
+    cut = sorted(
+        (item for item in matches if item[0][3] > cut_below),
+        key=lambda item: item[0][3],
+        reverse=True,
+    )
     return next((table for old, table in cut if _same_column(old, box)), lowest[1])
 
 
@@ -415,6 +419,16 @@ def _captioned_tables(
             )
 
 
+def _continues(
+    grid: Table, caption: re.Match[str], header: list[str | None] | None
+) -> bool:
+    if header is None or len(header) != len(grid.columns):
+        return False
+    # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
+    marked = caption.string[caption.end(1) :].lstrip().startswith("(")
+    return marked or _table_grid(grid, "", "", "").rows[0] == header
+
+
 def _page_tables(
     page: Page,
     lines: list[dict[str, Any]],
@@ -431,7 +445,7 @@ def _page_tables(
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
-    continuing = {table.number: len(table.rows[0]) for _, table in previous}
+    continuing = {table.number: table.rows[0] for _, table in previous}
     for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
         left, top, right, bottom = grid.bbox
         # On a two-column page, only grids and captions in this grid's own column
@@ -441,7 +455,7 @@ def _page_tables(
             default=page.bbox[1],
         )
         # Beside another grid, a number already read is a table only when it
-        # continues one of the previous page with the same columns.
+        # continues one of the previous page: it says so, or repeats the header.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         matches = [
             (line, match)
@@ -450,7 +464,7 @@ def _page_tables(
             and not (
                 line["top"] < beside
                 and match[1] in numbers
-                and continuing.get(match[1]) != len(grid.columns)
+                and not _continues(grid, match, continuing.get(match[1]))
             )
             and previous_bottom <= line["top"] < top
             and top - line["bottom"] <= _MAX_CAPTION_GAP

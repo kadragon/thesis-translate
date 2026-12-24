@@ -809,6 +809,48 @@ _RIGHT = _caption(310, 590, "Table 2. Right")
             {"1": ["H I", "a b", "x y"], "2": ["H I", "c d", "z w"]},
             id="both-with-the-same-header-cut-far-apart",
         ),
+        pytest.param(
+            _LEFT
+            + _RIGHT
+            + _boxed_grid(310, 600, 550, 680, "H I c d")
+            + _caption(310, 705, "Table 3. Last")
+            + _boxed_grid(310, 715, 550, 795, "H I e f"),
+            _boxed_grid(50, 40, 290, 140, "H I x y")
+            + _boxed_grid(310, 45, 550, 145, "H I z w"),
+            {
+                "1": ["H I", "a b", "x y"],
+                "2": ["H I", "c d"],
+                "3": ["H I", "e f", "z w"],
+            },
+            id="three-tables-with-the-same-header",
+        ),
+        pytest.param(
+            _LEFT,
+            _caption(50, 30, "Table 2. New")
+            + _boxed_grid(50, 40, 290, 300, "J K c d")
+            + _caption(310, 190, "Table 1.")
+            + _boxed_grid(310, 200, 550, 400, "L M x y"),
+            {"1": ["H I", "a b"], "2": ["J K", "c d"]},
+            id="repeated-number-over-a-grid-with-another-header",
+        ),
+        pytest.param(
+            _LEFT,
+            _caption(50, 30, "Table 2. New")
+            + _boxed_grid(50, 40, 290, 300, "J K c d")
+            + _caption(310, 190, "Table 1. Left")
+            + _boxed_grid(310, 200, 550, 400, "H I x y"),
+            {"1": ["H I", "a b", "x y"], "2": ["J K", "c d"]},
+            id="repeated-caption-over-the-same-header",
+        ),
+        pytest.param(
+            _LEFT,
+            _caption(50, 30, "Table 2. New")
+            + _boxed_grid(50, 40, 290, 300, "J K c d")
+            + _caption(310, 190, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 200, 550, 400, "v w x y"),
+            {"1": ["H I", "a b", "v w", "x y"], "2": ["J K", "c d"]},
+            id="continued-caption-without-a-repeated-header",
+        ),
     ],
 )
 def test_continues_tables_from_a_page_with_two_columns(
