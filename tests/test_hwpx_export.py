@@ -783,6 +783,32 @@ _RIGHT = _caption(310, 590, "Table 2. Right")
             {"1": ["H I", "a b", "x y"], "2": ["J K", "c d"]},
             id="left-with-a-continued-caption",
         ),
+        pytest.param(
+            _LEFT,
+            _caption(50, 30, "Table 2. New")
+            + _boxed_grid(50, 40, 290, 300, "J K c d")
+            + _caption(310, 190, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 200, 550, 400, "H I x y"),
+            {"1": ["H I", "a b", "x y"], "2": ["J K", "c d"]},
+            id="continued-caption-low-in-the-other-column",
+        ),
+        pytest.param(
+            _LEFT,
+            _caption(50, 30, "Table 2. New")
+            + _boxed_grid(50, 40, 290, 300, "J K c d")
+            + _caption(310, 190, "Table 1.")
+            + "310 442 240 200 re S\n"  # one cell: not the columns of table 1
+            + _caption(320, 300, "Box"),
+            {"1": ["H I", "a b"], "2": ["J K", "c d"]},
+            id="repeated-number-over-another-grid",
+        ),
+        pytest.param(
+            _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 740, "H I c d"),
+            _boxed_grid(50, 40, 290, 140, "H I x y")
+            + _boxed_grid(310, 45, 550, 145, "H I z w"),
+            {"1": ["H I", "a b", "x y"], "2": ["H I", "c d", "z w"]},
+            id="both-with-the-same-header-cut-far-apart",
+        ),
     ],
 )
 def test_continues_tables_from_a_page_with_two_columns(
