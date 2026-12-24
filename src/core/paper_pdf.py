@@ -532,14 +532,28 @@ def _captioned_tables(
             )
 
 
-def _continues(
-    grid: Table, caption: re.Match[str], header: list[str | None] | None
-) -> bool:
+def _marked(caption: re.Match[str]) -> bool:
+    # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
+    return caption.string[caption.end(1) :].lstrip().startswith("(")
+
+
+def _continues(grid: Table, header: list[str | None] | None, *, marked: bool) -> bool:
     if header is None or len(header) != len(grid.columns):
         return False
-    # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
-    marked = caption.string[caption.end(1) :].lstrip().startswith("(")
     return marked or _table_grid(grid, "", "", "").rows[0] == header
+
+
+def _reading_order(
+    found: list[tuple[Box, Box, PaperTable]],
+) -> list[tuple[Box, Box, PaperTable]]:
+    """Move a part of a table behind the parts in the columns left of it."""
+    return sorted(
+        found,
+        key=lambda item: any(
+            other.number == item[2].number and box[2] <= item[0][0]
+            for box, _, other in found
+        ),
+    )
 
 
 def _page_tables(
@@ -565,6 +579,18 @@ def _page_tables(
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
     continuing = {table.number: table.rows[0] for _, table in previous}
+    # Captioned grids of this page by number, to join a table that goes on in the
+    # other column. The part on the right can stand higher and so be read first.
+    parts: dict[str, list[tuple[Box, list[str | None], bool]]] = defaultdict(list)
+
+    def goes_on(grid: Table, match: re.Match[str]) -> bool:
+        number, marked = match[1], _marked(match)
+        return _continues(grid, continuing.get(number), marked=marked) or any(
+            not _same_column(box, grid.bbox)
+            and _continues(grid, header, marked=marked or other_marked)
+            for box, header, other_marked in parts[number]
+        )
+
     for grid in grids:
         left, top, right, bottom = grid.bbox
         # On a two-column page, only grids and captions in this grid's own column
@@ -573,8 +599,9 @@ def _page_tables(
             (box[3] for box in earlier if _same_column(box, grid.bbox)),
             default=page.bbox[1],
         )
-        # Beside another grid, a number already read is a table only when it
-        # continues one of the previous page: it says so, or repeats the header.
+        # Beside another grid, a number already read is a table only when it goes
+        # on from the previous page or the other column: it says so, or repeats
+        # the header.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         matches = [
             (line, match)
@@ -583,7 +610,7 @@ def _page_tables(
             and not (
                 line["top"] < beside
                 and match[1] in numbers
-                and not _continues(grid, match, continuing.get(match[1]))
+                and not goes_on(grid, match)
             )
             and previous_bottom <= line["top"] < top
             and top - line["bottom"] <= _MAX_CAPTION_GAP
@@ -594,10 +621,17 @@ def _page_tables(
         area = grid.bbox
         if matches:
             line, match = matches[-1]
+            number, caption = match[1], match[2] or ""
+            if (
+                number in numbers
+                and number not in continuing
+                and not goes_on(grid, match)
+            ):
+                msg = f"PDF에 표 {number} 번호가 중복됩니다."
+                raise ValueError(msg)
             claimed.append(line)
             area = (left, line["top"], right, bottom)
-            numbers.add(match[1])
-            number, caption = match[1], match[2] or ""
+            numbers.add(number)
         elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
             number = caption = ""
         else:
@@ -606,6 +640,8 @@ def _page_tables(
             grid, number, caption, _table_note(lines, grid.bbox, gutter)
         )
         found.append((grid.bbox, area, table))
+        if matches:
+            parts[number].append((grid.bbox, table.rows[0], _marked(match)))
     return found
 
 
@@ -767,20 +803,21 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
     lines_by_page = [page.extract_text_lines() for page in pdf.pages]
     previous: list[tuple[Box, PaperTable]] = []
     for page, lines in zip(pdf.pages, lines_by_page, strict=True):
-        found = list(_captioned_tables(page, lines, previous, paper.tables))
+        found = _reading_order(
+            list(_captioned_tables(page, lines, previous, paper.tables))
+        )
         tables = [table for _, _, table in found]
         if found:
             paper.table_boxes[page.page_number] = [box for box, _, _ in found]
         for table in tables:
             prior = paper.tables.get(table.number)
             if prior is not None:
-                if all(table.number != earlier.number for _, earlier in previous):
-                    msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
-                    raise ValueError(msg)
                 paper.tables[table.number] = _extend_table(prior, table)
             else:
                 paper.tables[table.number] = table
-        previous = [(area, paper.tables[table.number]) for _, area, table in found]
+        # Only the last part of a table can continue on the next page.
+        areas = {table.number: area for _, area, table in found}
+        previous = [(area, paper.tables[number]) for number, area in areas.items()]
         for line in lines:
             text = line["text"]
             if (

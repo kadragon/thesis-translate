@@ -1039,15 +1039,88 @@ def test_number_repeated_in_the_other_column_does_not_fail_the_paper(tmp_path: P
     _one_page_pdf(
         pdf,
         _LEFT
-        + _caption(310, 590, r"Table 1 \(continued\)")
-        + _boxed_grid(310, 600, 550, 750, "H I c d"),
+        + _caption(310, 590, "Table 1. Other")
+        + _boxed_grid(310, 600, 550, 750, "J K c d"),
     )
 
     paper = read_paper_pdf(pdf)
 
-    # The second part is left out of the table, so its text must stay in the paper.
+    # The other grid is left out of the table, so its text must stay in the paper.
     assert paper.tables["1"].rows == [["H", "I"], ["a", "b"]]
     assert len(paper.table_boxes[1]) == 1
+
+
+def test_number_repeated_in_the_same_column_is_an_error(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(
+        pdf,
+        _caption(50, 90, "Table 1. Top")
+        + _boxed_grid(50, 100, 290, 300, "H I a b")
+        + _LEFT,
+    )
+
+    with pytest.raises(ValueError, match="표 1 번호가 중복"):
+        read_paper_pdf(pdf)
+
+
+_CONTINUED = r"Table 1 \(continued\)"
+
+
+@pytest.mark.parametrize(
+    ("right", "rows"),
+    [
+        pytest.param(
+            _caption(310, 590, _CONTINUED) + _boxed_grid(310, 600, 550, 750, "H I c d"),
+            ["H I", "a b", "c d"],
+            id="lower",
+        ),
+        pytest.param(
+            _caption(310, 390, _CONTINUED) + _boxed_grid(310, 400, 550, 750, "H I c d"),
+            ["H I", "a b", "c d"],
+            id="higher",
+        ),
+        pytest.param(
+            _caption(310, 30, _CONTINUED) + _boxed_grid(310, 40, 550, 140, "H I c d"),
+            ["H I", "a b", "c d"],
+            id="at-the-top",
+        ),
+        pytest.param(
+            _caption(310, 390, _CONTINUED) + _boxed_grid(310, 400, 550, 750, "v w c d"),
+            ["H I", "a b", "v w", "c d"],
+            id="higher-without-a-repeated-header",
+        ),
+    ],
+)
+def test_joins_a_table_that_goes_on_in_the_other_column(
+    tmp_path: Path, right: str, rows: list[str]
+):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, _LEFT + right)
+
+    paper = read_paper_pdf(pdf)
+
+    assert list(paper.tables) == ["1"]
+    assert paper.tables["1"].caption == "Left"
+    assert [" ".join(map(str, row)) for row in paper.tables["1"].rows] == rows
+    assert [round(box[0]) for box in paper.table_boxes[1]] == [50, 310]
+
+
+def test_table_after_a_joined_one_continues_on_the_next_page(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _LEFT
+        + _caption(310, 30, _CONTINUED)
+        + _boxed_grid(310, 40, 550, 140, "H I c d")
+        + _RIGHT
+        + _boxed_grid(310, 600, 550, 790, "H I e f"),
+        _boxed_grid(50, 40, 290, 140, "H I x y"),
+    )
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert tables["1"].rows == [["H", "I"], ["a", "b"], ["c", "d"]]
+    assert tables["2"].rows == [["H", "I"], ["e", "f"], ["x", "y"]]
 
 
 def _squeezed(text: str) -> str:
