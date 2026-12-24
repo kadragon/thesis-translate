@@ -776,6 +776,13 @@ def _column_text(x: int, tops: range) -> str:
             {"1": "Set after a tab"},
             id="wide-gap-in-one-column",
         ),
+        pytest.param(
+            _caption(50, 190, "Table")
+            + _caption(110, 190, "1. Set apart")
+            + _boxed_grid(50, 200, 500, 400, "a b c d"),
+            {"1": "Set apart"},
+            id="wide-gap-inside-the-label",
+        ),
     ],
 )
 def test_reads_captions_that_share_a_line_with_the_other_column(
@@ -844,6 +851,26 @@ _TWO_TABLES = (
             + _caption(50, 415, "Note. At the margin"),
             {"1": "At the margin"},
             id="at-the-margin-of-a-page-with-one-column",
+        ),
+        pytest.param(
+            "".join(
+                _caption(50, top, f"Table {number}. Wide")
+                + _boxed_grid(50, top + 10, 545, top + 110, "a b c d")
+                + _caption(50, top + 125, "Note. * p < .05")
+                + _caption(240, top + 125, "** p < .01")
+                for number, top in ((1, 90), (2, 290), (3, 490))
+            ),
+            dict.fromkeys("123", "* p < .05 ** p < .01"),
+            id="spaced-notes-on-a-page-with-one-column",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 500, "a b c d")
+            + _caption(310, 290, "Table 2. Right")
+            + _boxed_grid(325, 300, 550, 500, "e f g h")
+            + _caption(310, 515, "Note. Right only"),
+            {"1": "", "2": "Right only"},
+            id="below-an-indented-table",
         ),
     ],
 )
@@ -1057,17 +1084,25 @@ def test_number_repeated_in_the_other_column_does_not_fail_the_paper(tmp_path: P
     assert len(paper.table_boxes[1]) == 1
 
 
-@pytest.mark.parametrize("right", ["", "continued"])
+@pytest.mark.parametrize(
+    "right",
+    [
+        pytest.param("", id="alone"),
+        pytest.param(
+            _caption(310, 30, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 40, 550, 90, "H I c d"),
+            id="continued-part-ends-above",
+        ),
+    ],
+)
 def test_number_repeated_in_the_same_column_is_an_error(tmp_path: Path, right: str):
     pdf = tmp_path / "paper.pdf"
     stream = (
         _caption(50, 90, "Table 1. Top")
         + _boxed_grid(50, 100, 290, 300, "J K a b")
         + _LEFT
+        + right
     )
-    if right:
-        stream += _caption(310, 30, r"Table 1 \(continued\)")
-        stream += _boxed_grid(310, 40, 550, 90, "H I c d")
     _one_page_pdf(pdf, stream)
 
     with pytest.raises(ValueError, match="표 1 번호가 중복"):

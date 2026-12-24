@@ -40,6 +40,9 @@ TABLE_CAPTION = re.compile(
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
+_TABLE_LABEL = re.compile(
+    r"\b(?:table|tabla|tabela|표)\s+(?:\d|(?-i:[IVXLC]))", re.IGNORECASE
+)
 TABLE_NOTE = re.compile(
     r"^(?:note|nota|source|fuente|fonte|주|출처)\s*[.:]\s*(.*)", re.IGNORECASE
 )
@@ -442,29 +445,34 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
     left, _, right, _ = page.bbox
     low, high = (left + part * (right - left) for part in _GUTTER_BAND)
     text = [
-        part
+        _box(part)
         for line in lines
         for part in _split_line(line, every=True)
         if not any(_inside(part, box) for box in grids)
     ]
-    starts: Counter[int] = Counter(
-        round(part["x0"]) for part in text if low < part["x0"] < high
-    )
+    starts = Counter(round(x0) for x0, _, _, _ in text if low < x0 < high)
     if starts:
         start, count = starts.most_common(1)[0]
+        # A grid across it outweighs the few aligned parts of spaced table notes.
         across = sum(
-            part["x0"] < start - _GUTTER_SLACK and part["x1"] > start + _GUTTER_SLACK
-            for part in text
+            box[0] < start - _GUTTER_SLACK and box[2] > start + _GUTTER_SLACK
+            for box in text + grids * _MIN_COLUMN_LINES
         )
         if count >= _MIN_COLUMN_LINES and count > across:
             return start
+    sides = [
+        (box[0], max(ends))
+        for box in grids
+        if low < box[0] < high
+        and (ends := [other[2] for other in grids if other[2] <= box[0]])
+    ]
+    if not sides:
+        return None
+    start_of_grid, end_of_left = min(sides)
+    # The grid can be indented in its column.
     return min(
-        (
-            box[0]
-            for box in grids
-            if low < box[0] < high and any(other[2] <= box[0] for other in grids)
-        ),
-        default=None,
+        (x0 for x0, _, _, _ in text if end_of_left < x0 <= start_of_grid),
+        default=start_of_grid,
     )
 
 
@@ -564,12 +572,8 @@ def _page_tables(
 ) -> list[tuple[Box, Box, PaperTable]]:
     """Read captioned grids, and captionless ones at the page top with no number."""
     found: list[tuple[Box, Box, PaperTable]] = []
-    # Finding grids is slow, so skip a page that cannot hold a caption anywhere.
-    if not previous and not any(
-        TABLE_CAPTION.fullmatch(part["text"])
-        for line in lines
-        for part in _split_line(line, every=True)
-    ):
+    # Finding grids is slow, so skip a page that names no table anywhere.
+    if not previous and not any(_TABLE_LABEL.search(line["text"]) for line in lines):
         return found
     lines = [part for line in lines for part in _split_line(line)]
     grids = sorted(page.find_tables(), key=lambda value: value.bbox[1])
