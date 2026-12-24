@@ -521,6 +521,33 @@ def _continued_table(
     return min(own, lowest, key=lambda item: item[0][1])[1]
 
 
+def _table_in_left_column(
+    box: Box,
+    header: list[str | None],
+    found: list[tuple[Box, Box, PaperTable]],
+    unread: list[Box],
+    previous: list[tuple[Box, PaperTable]],
+) -> tuple[Box, PaperTable] | None:
+    """Return the last table left of this grid if it starts here with this header.
+
+    A caption in ``unread``, which has no grid, can name a later table.
+    """
+    left = [
+        (side, table) for side, _, table in found if table.number and side[2] <= box[0]
+    ]
+    if not left:
+        return None
+    side, table = max(left, key=lambda item: item[0][3])
+    # A part of a table of the previous page is no start.
+    if (
+        table.rows[0] != header
+        or any(table.number == other.number for _, other in previous)
+        or any(line[0] < box[0] and line[1] >= side[3] for line in unread)
+    ):
+        return None
+    return side, table
+
+
 def _captioned_tables(
     page: Page,
     lines: list[dict[str, Any]],
@@ -531,19 +558,25 @@ def _captioned_tables(
 
     ``previous`` holds the tables that may continue here, with their caption boxes.
     """
-    found = _page_tables(page, lines, previous, known)
+    found, unread = _page_tables(page, lines, previous, known)
     for box, area, table in found:
         if table.number:
             yield box, area, table
             continue
-        # A captionless table is a continuation only when its top row repeats
-        # a header from the previous page. Other tables require their own caption.
+        # A captionless table is a continuation only when its top row repeats a
+        # header from the previous page or from the last table of the left column.
+        # Other tables require their own caption.
         header = table.rows[0]
         paired = any(
             not other.number and other.rows[0] == header and not _same_column(box, side)
             for side, _, other in found
         )
         original = _continued_table(box, header, previous, paired=paired)
+        beside = _table_in_left_column(box, header, found, unread, previous)
+        # When both have the header, the one beside goes on if its column cut it.
+        cut = (1 - _CONTINUATION_PAGE_FRACTION) * page.height
+        if beside and (original is None or beside[0][3] > cut):
+            original = beside[1]
         if original:
             yield (
                 box,
@@ -598,12 +631,15 @@ def _page_tables(
     lines: list[dict[str, Any]],
     previous: list[tuple[Box, PaperTable]],
     known: Iterable[str],
-) -> list[tuple[Box, Box, PaperTable]]:
-    """Read captioned grids, and captionless ones at the page top with no number."""
+) -> tuple[list[tuple[Box, Box, PaperTable]], list[Box]]:
+    """Read captioned grids, and captionless ones at the page top with no number.
+
+    Also return the boxes of the captions that have no grid.
+    """
     found: list[tuple[Box, Box, PaperTable]] = []
     # Finding grids is slow, so skip a page that names no table anywhere.
     if not previous and not any(_TABLE_LABEL.search(line["text"]) for line in lines):
-        return found
+        return found, []
     lines = [part for line in lines for part in _split_line(line)]
     grids = sorted(page.find_tables(), key=lambda value: value.bbox[1])
     gutter = _gutter(page, lines, [grid.bbox for grid in grids])
@@ -645,20 +681,24 @@ def _page_tables(
         # the header. A third grid with the number of a table that starts on this
         # page and has two parts is an error, so it stays a match.
         beside = earlier[-1][3] if earlier else page.bbox[1]
-        matches = [
+        above = [
             (line, match)
             for line, match in captions
             if line not in claimed
-            and not (
+            and previous_bottom <= line["top"] < top
+            and top - line["bottom"] <= _MAX_CAPTION_GAP
+            and line["x0"] < right
+            and line["x1"] > left
+        ]
+        matches = [
+            (line, match)
+            for line, match in above
+            if not (
                 line["top"] < beside
                 and match[1] in numbers
                 and (match[1] in continuing or len(parts[match[1]]) < _MAX_PAGE_PARTS)
                 and not goes_on(grid, match)
             )
-            and previous_bottom <= line["top"] < top
-            and top - line["bottom"] <= _MAX_CAPTION_GAP
-            and line["x0"] < right
-            and line["x1"] > left
         ]
         earlier.append(grid.bbox)
         area = grid.bbox
@@ -675,7 +715,7 @@ def _page_tables(
             claimed.append(line)
             area = (left, line["top"], right, bottom)
             numbers.add(number)
-        elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
+        elif not above and top < page.height * _CONTINUATION_PAGE_FRACTION:
             number = caption = ""
         else:
             continue
@@ -685,7 +725,7 @@ def _page_tables(
         found.append((grid.bbox, area, table))
         if matches:
             parts[number].append((grid.bbox, table.rows[0], _marked(match)))
-    return found
+    return found, [_box(line) for line, _ in captions if line not in claimed]
 
 
 def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:

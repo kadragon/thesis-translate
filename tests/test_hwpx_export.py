@@ -1239,6 +1239,100 @@ def test_joins_a_table_that_goes_on_in_the_other_column(
     assert [round(box[0]) for box in paper.table_boxes[1]] == [50, 310]
 
 
+@pytest.mark.parametrize(
+    ("stream", "rows"),
+    [
+        pytest.param(
+            _LEFT + _boxed_grid(310, 40, 550, 140, "H I c d"),
+            {"1": ["H I", "a b", "c d"]},
+            id="same-header",
+        ),
+        pytest.param(
+            _LEFT + _boxed_grid(310, 40, 550, 140, "X Y c d"),
+            {"1": ["H I", "a b"]},
+            id="another-header",
+        ),
+        pytest.param(
+            _LEFT + _boxed_grid(310, 400, 550, 500, "H I c d"),
+            {"1": ["H I", "a b"]},
+            id="low-in-the-column",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Top")
+            + _boxed_grid(50, 200, 290, 300, "H I a b")
+            + _caption(50, 490, "Table 2. Last")
+            + _boxed_grid(50, 500, 290, 800, "J K e f")
+            + _boxed_grid(310, 40, 550, 140, "H I c d"),
+            {"1": ["H I", "a b"], "2": ["J K", "e f"]},
+            id="header-of-a-table-that-is-not-the-last",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Top")
+            + _boxed_grid(50, 200, 290, 300, "H I a b")
+            + _caption(50, 490, "Table 2. Last without borders")
+            + _boxed_grid(310, 40, 550, 140, "H I c d"),
+            {"1": ["H I", "a b"]},
+            id="after-a-table-without-a-grid",
+        ),
+        pytest.param(
+            _LEFT
+            + _boxed_grid(310, 40, 550, 140, "H I c d")
+            + _RIGHT
+            + _boxed_grid(310, 600, 550, 790, "J K e f"),
+            {"1": ["H I", "a b", "c d"], "2": ["J K", "e f"]},
+            id="above-another-table",
+        ),
+        pytest.param(
+            _caption(50, 25, "Table 2. Top")
+            + _boxed_grid(50, 35, 290, 200, "J K a b")
+            + _caption(50, 490, "Table 1. Last")
+            + _boxed_grid(50, 500, 290, 800, "H I c d")
+            + _caption(310, 50, "Table 2. Other")
+            + _boxed_grid(310, 60, 550, 140, "H I x y"),
+            {"2": ["J K", "a b"], "1": ["H I", "c d"]},
+            id="under-a-caption-with-a-repeated-number",
+        ),
+    ],
+)
+def test_joins_a_captionless_part_at_the_top_of_the_other_column(
+    tmp_path: Path, stream: str, rows: dict[str, list[str]]
+):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, stream)
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert {
+        number: [" ".join(map(str, row)) for row in table.rows]
+        for number, table in tables.items()
+    } == rows
+
+
+@pytest.mark.parametrize(
+    ("bottom", "rows"),
+    [
+        pytest.param(800, {"1": 2, "2": 3}, id="cut-at-the-column-end"),
+        pytest.param(500, {"1": 3, "2": 2}, id="ended-above"),
+    ],
+)
+def test_captionless_part_goes_on_from_the_table_that_was_cut(
+    tmp_path: Path, bottom: int, rows: dict[str, int]
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _caption(310, 490, "Table 1. Before")
+        + _boxed_grid(310, 500, 550, 800, "H I a b"),
+        _caption(50, 390, "Table 2. New")
+        + _boxed_grid(50, 400, 290, bottom, "H I c d")
+        + _boxed_grid(310, 40, 550, 140, "H I x y"),
+    )
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert {number: len(table.rows) for number, table in tables.items()} == rows
+
+
 def test_table_after_a_joined_one_continues_on_the_next_page(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(
