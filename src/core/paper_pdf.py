@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
-from pdfplumber.utils import extract_text
+from pdfplumber.utils import extract_text, objects_to_bbox
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 if TYPE_CHECKING:
@@ -30,12 +30,22 @@ _CONTINUATION_PAGE_FRACTION = 0.20
 _PAGE_BREAK_SLACK = 50  # tables cut by one page break end about this close together
 _NOTE_LINE_ALIGNMENT = 8
 _NOTE_GAP_FRACTION = 0.6
+_GUTTER_BAND = (0.35, 0.65)  # page-width fractions where a second column can start
+_GUTTER_SLACK = 10  # text and grids of one column start about this close together
+_MIN_COLUMN_LINES = 3
+_MIN_LINE_FRACTION = 0.15  # of the page width; parts of table notes are narrower
+_GRID_WEIGHT = 2  # lines of text that a grid across the page middle counts for
+_MAX_GRID_INDENT = 30
+_MAX_PAGE_PARTS = 2  # one part of a table in each column
 
 TABLE_CAPTION = re.compile(
     r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*|(?-i:[IVXLC]+))"
     r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
+)
+_TABLE_LABEL = re.compile(
+    r"\b(?:table|tabla|tabela|표)\s+(?:\d|(?-i:[IVXLC]))", re.IGNORECASE
 )
 TABLE_NOTE = re.compile(
     r"^(?:note|nota|source|fuente|fonte|주|출처)\s*[.:]\s*(.*)", re.IGNORECASE
@@ -338,8 +348,23 @@ def _table_grid(table: Table, number: str, caption: str, note: str) -> PaperTabl
     return PaperTable(number, caption, rows, note, widths, tuple(spans))
 
 
-def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
-    below = [line for line in lines if line["top"] >= bottom]
+def _in_column(line: dict[str, Any], box: Box, gutter: float | None) -> bool:
+    """Return whether the line reaches the column, or the two columns, of the box."""
+    if gutter is None:
+        return True
+    edge = gutter - _GUTTER_SLACK
+    left, _, right, _ = _box(line)
+    if box[0] < edge:
+        return box[2] > gutter + _GUTTER_SLACK or left < edge
+    return right > gutter
+
+
+def _table_note(lines: list[dict[str, Any]], box: Box, gutter: float | None) -> str:
+    below = [
+        line
+        for line in lines
+        if line["top"] >= box[3] and _in_column(line, box, gutter)
+    ]
     if not below or not (note := TABLE_NOTE.fullmatch(below[0]["text"])):
         return ""
     first, *rest = below
@@ -347,6 +372,8 @@ def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
     last = first
     line_height = first["bottom"] - first["top"]
     for line in rest:
+        if gutter is not None and line["x0"] >= first["x1"]:
+            continue  # the other column, below a table that spans both
         if (
             is_reference_heading(line["text"])
             or TABLE_CAPTION.fullmatch(line["text"])
@@ -358,6 +385,102 @@ def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
         chunks.append(line["text"])
         last = line
     return " ".join(chunks)
+
+
+def _split_line(
+    line: dict[str, Any], gutter: float | None = None, *, every: bool = False
+) -> list[dict[str, Any]]:
+    """Split a line that joins the text of two columns.
+
+    pdfplumber joins all text at one height. Cut it only at gaps wider than the
+    text is high: before a table caption, at ``gutter``, or at ``every`` such gap.
+    """
+    # A ligature repeats its character object once per letter.
+    chars = sorted(
+        {id(char): char for char in line["chars"]}.values(), key=lambda c: c["x0"]
+    )
+    cuts = [0]
+    end = chars[0]["x1"] if chars else 0
+    for index, (before, char) in enumerate(pairwise(chars), 1):
+        height = max(c["bottom"] - c["top"] for c in (before, char))
+        if char["x0"] - end > height and (
+            every
+            or (gutter is not None and end <= gutter <= char["x0"] + _GUTTER_SLACK)
+            or TABLE_CAPTION.match(extract_text(chars[index:]))
+        ):
+            cuts.append(index)
+        end = max(end, char["x1"])
+    if len(cuts) == 1:
+        return [line]
+    parts = []
+    for start, stop in pairwise([*cuts, len(chars)]):
+        part = chars[start:stop]
+        x0, top, x1, bottom = objects_to_bbox(part)
+        text = " ".join(extract_text(part).split())
+        parts.append(
+            {
+                "text": text,
+                "x0": x0,
+                "top": top,
+                "x1": x1,
+                "bottom": bottom,
+                "chars": part,
+            }
+        )
+    return parts
+
+
+def _box(line: dict[str, Any]) -> Box:
+    return line["x0"], line["top"], line["x1"], line["bottom"]
+
+
+def _inside(line: dict[str, Any], box: Box) -> bool:
+    x0, top, x1, bottom = _box(line)
+    x, y = (x0 + x1) / 2, (top + bottom) / 2
+    return box[0] <= x <= box[2] and box[1] <= y <= box[3]
+
+
+def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float | None:
+    """Return where the right column of a two-column page starts, if it has one.
+
+    Text outside the grids shows it when more lines start there than run across
+    it. A page with little text shows it by a grid that stands right of another.
+    """
+    left, _, right, _ = page.bbox
+    low, high = (left + part * (right - left) for part in _GUTTER_BAND)
+    text = [
+        _box(part)
+        for line in lines
+        for part in _split_line(line, every=True)
+        if not any(_inside(part, box) for box in grids)
+    ]
+    wide = _MIN_LINE_FRACTION * (right - left)
+    starts = Counter(
+        round(x0) for x0, _, x1, _ in text if low < x0 < high and x1 - x0 >= wide
+    )
+    if starts:
+        start, count = starts.most_common(1)[0]
+        across = sum(
+            box[0] < start - _GUTTER_SLACK and box[2] > start + _GUTTER_SLACK
+            for box in text + grids * _GRID_WEIGHT
+        )
+        if count >= _MIN_COLUMN_LINES and count > across:
+            return start
+    sides = [
+        (box[0], max(ends))
+        for box in grids
+        if low < box[0] < high
+        and (ends := [other[2] for other in grids if other[2] <= box[0]])
+    ]
+    if not sides:
+        return None
+    start_of_grid, end_of_left = min(sides)
+    # The grid can be indented in its column. Text further left is in the left one.
+    nearest = max(end_of_left, start_of_grid - _MAX_GRID_INDENT)
+    return min(
+        (x0 for x0, _, _, _ in text if nearest < x0 <= start_of_grid),
+        default=start_of_grid,
+    )
 
 
 def _same_column(a: Box, b: Box) -> bool:
@@ -424,14 +547,28 @@ def _captioned_tables(
             )
 
 
-def _continues(
-    grid: Table, caption: re.Match[str], header: list[str | None] | None
-) -> bool:
+def _marked(caption: re.Match[str]) -> bool:
+    # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
+    return caption.string[caption.end(1) :].lstrip().startswith("(")
+
+
+def _continues(grid: Table, header: list[str | None] | None, *, marked: bool) -> bool:
     if header is None or len(header) != len(grid.columns):
         return False
-    # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
-    marked = caption.string[caption.end(1) :].lstrip().startswith("(")
     return marked or _table_grid(grid, "", "", "").rows[0] == header
+
+
+def _reading_order(
+    found: list[tuple[Box, Box, PaperTable]],
+) -> list[tuple[Box, Box, PaperTable]]:
+    """Move a part of a table behind the parts in the columns left of it."""
+    return sorted(
+        found,
+        key=lambda item: any(
+            other.number == item[2].number and box[2] <= item[0][0]
+            for box, _, other in found
+        ),
+    )
 
 
 def _page_tables(
@@ -441,17 +578,38 @@ def _page_tables(
     known: Iterable[str],
 ) -> list[tuple[Box, Box, PaperTable]]:
     """Read captioned grids, and captionless ones at the page top with no number."""
+    found: list[tuple[Box, Box, PaperTable]] = []
+    # Finding grids is slow, so skip a page that names no table anywhere.
+    if not previous and not any(_TABLE_LABEL.search(line["text"]) for line in lines):
+        return found
+    lines = [part for line in lines for part in _split_line(line)]
+    grids = sorted(page.find_tables(), key=lambda value: value.bbox[1])
+    gutter = _gutter(page, lines, [grid.bbox for grid in grids])
+    lines = [part for line in lines for part in _split_line(line, gutter)]
     captions = [
         (line, m) for line in lines if (m := TABLE_CAPTION.fullmatch(line["text"]))
     ]
-    found: list[tuple[Box, Box, PaperTable]] = []
-    if not captions and not previous:
-        return found
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
     continuing = {table.number: table.rows[0] for _, table in previous}
-    for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
+    # Captioned grids of this page by number, to join a table that goes on in the
+    # other column. The part on the right can stand higher and so be read first.
+    parts: dict[str, list[tuple[Box, list[str | None], bool]]] = defaultdict(list)
+
+    def goes_on(grid: Table, match: re.Match[str]) -> bool:
+        number, marked = match[1], _marked(match)
+        if _continues(grid, continuing.get(number), marked=marked):
+            return True
+        # Two grids of one column with one number are not parts of one table.
+        return not any(
+            _same_column(box, grid.bbox) for box, _, _ in parts[number]
+        ) and any(
+            _continues(grid, header, marked=marked or other_marked)
+            for _, header, other_marked in parts[number]
+        )
+
+    for grid in grids:
         left, top, right, bottom = grid.bbox
         # On a two-column page, only grids and captions in this grid's own column
         # count. A caption that spans both columns goes to the first grid below it.
@@ -459,8 +617,10 @@ def _page_tables(
             (box[3] for box in earlier if _same_column(box, grid.bbox)),
             default=page.bbox[1],
         )
-        # Beside another grid, a number already read is a table only when it
-        # continues one of the previous page: it says so, or repeats the header.
+        # Beside another grid, a number already read is a table only when it goes
+        # on from the previous page or the other column: it says so, or repeats
+        # the header. A third grid with the number of a table that starts on this
+        # page and has two parts is an error, so it stays a match.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         matches = [
             (line, match)
@@ -469,7 +629,8 @@ def _page_tables(
             and not (
                 line["top"] < beside
                 and match[1] in numbers
-                and not _continues(grid, match, continuing.get(match[1]))
+                and (match[1] in continuing or len(parts[match[1]]) < _MAX_PAGE_PARTS)
+                and not goes_on(grid, match)
             )
             and previous_bottom <= line["top"] < top
             and top - line["bottom"] <= _MAX_CAPTION_GAP
@@ -480,16 +641,27 @@ def _page_tables(
         area = grid.bbox
         if matches:
             line, match = matches[-1]
+            number, caption = match[1], match[2] or ""
+            if (
+                number in numbers
+                and number not in continuing
+                and not goes_on(grid, match)
+            ):
+                msg = f"PDF에 표 {number} 번호가 중복됩니다."
+                raise ValueError(msg)
             claimed.append(line)
             area = (left, line["top"], right, bottom)
-            numbers.add(match[1])
-            number, caption = match[1], match[2] or ""
+            numbers.add(number)
         elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
             number = caption = ""
         else:
             continue
-        table = _table_grid(grid, number, caption, _table_note(lines, bottom))
+        table = _table_grid(
+            grid, number, caption, _table_note(lines, grid.bbox, gutter)
+        )
         found.append((grid.bbox, area, table))
+        if matches:
+            parts[number].append((grid.bbox, table.rows[0], _marked(match)))
     return found
 
 
@@ -651,20 +823,21 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
     lines_by_page = [page.extract_text_lines() for page in pdf.pages]
     previous: list[tuple[Box, PaperTable]] = []
     for page, lines in zip(pdf.pages, lines_by_page, strict=True):
-        found = list(_captioned_tables(page, lines, previous, paper.tables))
+        found = _reading_order(
+            list(_captioned_tables(page, lines, previous, paper.tables))
+        )
         tables = [table for _, _, table in found]
         if found:
             paper.table_boxes[page.page_number] = [box for box, _, _ in found]
         for table in tables:
             prior = paper.tables.get(table.number)
             if prior is not None:
-                if all(table.number != earlier.number for _, earlier in previous):
-                    msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
-                    raise ValueError(msg)
                 paper.tables[table.number] = _extend_table(prior, table)
             else:
                 paper.tables[table.number] = table
-        previous = [(area, paper.tables[table.number]) for _, area, table in found]
+        # Only the last part of a table can continue on the next page.
+        areas = {table.number: area for _, area, table in found}
+        previous = [(area, paper.tables[number]) for number, area in areas.items()]
         for line in lines:
             text = line["text"]
             if (

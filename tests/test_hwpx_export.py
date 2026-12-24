@@ -712,6 +712,198 @@ def _caption(x: int, top: int, text: str) -> str:
     return f"BT /F1 12 Tf {x} {842 - top} Td ({text}) Tj ET\n"
 
 
+def _column_text(x: int, tops: range) -> str:
+    return "".join(_caption(x, top, "Body text of the column") for top in tops)
+
+
+@pytest.mark.parametrize(
+    ("stream", "captions"),
+    [
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _caption(310, 190, "Table 2. Right")
+            + _boxed_grid(310, 200, 550, 400, "e f g h"),
+            {"1": "Left", "2": "Right"},
+            id="two-captions",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 500, "a b c d")
+            # The first cells of the left grid stand at 340.
+            + _caption(310, 340, "Table 2. Right")
+            + _boxed_grid(310, 350, 550, 500, "e f g h"),
+            {"1": "Left", "2": "Right"},
+            id="caption-level-with-a-cell",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _column_text(310, range(160, 420, 15)),
+            {"1": "Left"},
+            id="caption-level-with-body-text-on-the-right",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _column_text(310, range(160, 420, 15)),
+            {"1": ""},
+            id="bare-number-level-with-body-text",
+        ),
+        pytest.param(
+            _column_text(50, range(160, 420, 15))
+            + _caption(310, 190, "Table 1. Right")
+            + _boxed_grid(310, 200, 550, 400, "a b c d"),
+            {"1": "Right"},
+            id="caption-level-with-body-text-on-the-left",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. One caption that runs across both columns")
+            + _caption(330, 190, "of the whole page")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _boxed_grid(310, 205, 550, 405, "e f g h"),
+            {"1": "One caption that runs across both columns of the whole page"},
+            id="caption-across-both-columns",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1.")
+            + _caption(120, 190, "Set after a tab")
+            + _boxed_grid(120, 200, 500, 400, "a b c d")
+            + "".join(
+                _caption(50, top, "Body text that runs over the full width " * 2)
+                for top in range(420, 600, 15)
+            ),
+            {"1": "Set after a tab"},
+            id="wide-gap-in-one-column",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table")
+            + _caption(110, 190, "1. Set apart")
+            + _boxed_grid(50, 200, 500, 400, "a b c d"),
+            {"1": "Set apart"},
+            id="wide-gap-inside-the-label",
+        ),
+    ],
+)
+def test_reads_captions_that_share_a_line_with_the_other_column(
+    tmp_path: Path, stream: str, captions: dict[str, str]
+):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, stream)
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert {number: table.caption for number, table in tables.items()} == captions
+
+
+_TWO_TABLES = (
+    _caption(50, 190, "Table 1. Left")
+    + _boxed_grid(50, 200, 290, 500, "a b c d")
+    + _caption(310, 290, "Table 2. Right")
+    + _boxed_grid(310, 300, 550, 500, "e f g h")
+)
+
+
+@pytest.mark.parametrize(
+    ("stream", "notes"),
+    [
+        pytest.param(
+            _TWO_TABLES + _caption(310, 515, "Note. Right only"),
+            {"1": "", "2": "Right only"},
+            id="right",
+        ),
+        pytest.param(
+            _TWO_TABLES + _caption(50, 515, "Note. Left only"),
+            {"1": "Left only", "2": ""},
+            id="left",
+        ),
+        pytest.param(
+            _TWO_TABLES
+            + _caption(50, 515, "Note. Left one")
+            + _caption(310, 515, "Note. Right one")
+            + _caption(50, 529, "goes on")
+            + _caption(310, 529, "goes on too"),
+            {"1": "Left one goes on", "2": "Right one goes on too"},
+            id="both-on-one-line",
+        ),
+        pytest.param(
+            _TWO_TABLES
+            + _caption(50, 515, "Note. One note that runs across both columns of the")
+            + _caption(340, 515, "whole page"),
+            dict.fromkeys(
+                "12", "One note that runs across both columns of the whole page"
+            ),
+            id="across-both-columns",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Wide")
+            + _boxed_grid(50, 200, 550, 400, "a b c d")
+            + _caption(50, 415, "Note. Left one")
+            + _caption(50, 429, "goes on")
+            + _column_text(50, range(460, 700, 14))
+            + _column_text(310, range(415, 700, 14)),
+            {"1": "Left one goes on"},
+            id="below-a-table-across-both-columns",
+        ),
+        pytest.param(
+            _caption(200, 190, "Table 1. Narrow")
+            + _boxed_grid(200, 200, 400, 400, "a b c d")
+            + _caption(50, 415, "Note. At the margin"),
+            {"1": "At the margin"},
+            id="at-the-margin-of-a-page-with-one-column",
+        ),
+        pytest.param(
+            "".join(
+                _caption(50, top, f"Table {number}. Wide")
+                + _boxed_grid(50, top + 10, 545, top + 110, "a b c d")
+                + _caption(50, top + 125, "Note. * p < .05")
+                + _caption(240, top + 125, "** p < .01")
+                for number, top in ((1, 90), (2, 290), (3, 490))
+            ),
+            dict.fromkeys("123", "* p < .05 ** p < .01"),
+            id="spaced-notes-on-a-page-with-one-column",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 500, "a b c d")
+            + _caption(310, 290, "Table 2. Right")
+            + _boxed_grid(325, 300, 550, 500, "e f g h")
+            + _caption(310, 515, "Note. Right only"),
+            {"1": "", "2": "Right only"},
+            id="below-an-indented-table",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 190, 500, "a b c d")
+            + _caption(50, 515, "Note. * p < .05")
+            + _caption(200, 515, "** p < .01")
+            + _caption(310, 290, "Table 2. Right")
+            + _boxed_grid(310, 300, 550, 500, "e f g h"),
+            {"1": "* p < .05 ** p < .01", "2": ""},
+            id="spaced-note-below-a-narrow-table",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Wide")
+            + _boxed_grid(50, 200, 550, 400, "a b c d")
+            + _caption(50, 415, "Note. Left one")
+            + _caption(50, 429, "goes on")
+            + _column_text(310, range(415, 457, 14)),
+            {"1": "Left one goes on"},
+            id="beside-three-lines-below-a-table-across-both-columns",
+        ),
+    ],
+)
+def test_reads_a_note_only_from_the_column_of_the_table(
+    tmp_path: Path, stream: str, notes: dict[str, str]
+):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, stream)
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert {number: table.note for number, table in tables.items()} == notes
+
+
 _LEFT = _caption(50, 490, "Table 1. Left") + _boxed_grid(50, 500, 290, 800, "H I a b")
 _RIGHT = _caption(310, 590, "Table 2. Right")
 
@@ -879,6 +1071,17 @@ _RIGHT = _caption(310, 590, "Table 2. Right")
             {"1": ["H I", "a b", "v w", "x y"], "2": ["J K", "c d"]},
             id="continued-caption-without-a-repeated-header",
         ),
+        pytest.param(
+            _LEFT,
+            _caption(310, 30, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 40, 550, 140, "H I x y")
+            + _caption(50, 50, r"Table 1 \(continued\)")
+            + _boxed_grid(50, 60, 290, 700, "H I v w")
+            + _caption(310, 290, "Table 1. Other")
+            + _boxed_grid(310, 300, 550, 400, "J K c d"),
+            {"1": ["H I", "a b", "v w", "x y"]},
+            id="repeated-number-after-two-continued-parts",
+        ),
     ],
 )
 def test_continues_tables_from_a_page_with_two_columns(
@@ -900,15 +1103,105 @@ def test_number_repeated_in_the_other_column_does_not_fail_the_paper(tmp_path: P
     _one_page_pdf(
         pdf,
         _LEFT
-        + _caption(310, 590, r"Table 1 \(continued\)")
-        + _boxed_grid(310, 600, 550, 750, "H I c d"),
+        + _caption(310, 590, "Table 1. Other")
+        + _boxed_grid(310, 600, 550, 750, "J K c d"),
     )
 
     paper = read_paper_pdf(pdf)
 
-    # The second part is left out of the table, so its text must stay in the paper.
+    # The other grid is left out of the table, so its text must stay in the paper.
     assert paper.tables["1"].rows == [["H", "I"], ["a", "b"]]
     assert len(paper.table_boxes[1]) == 1
+
+
+@pytest.mark.parametrize(
+    "right",
+    [
+        pytest.param("", id="alone"),
+        pytest.param(
+            _caption(310, 30, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 40, 550, 90, "H I c d"),
+            id="continued-part-ends-above",
+        ),
+        pytest.param(
+            _caption(310, 340, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 350, 550, 750, "H I c d"),
+            id="continued-part-ends-below",
+        ),
+    ],
+)
+def test_number_repeated_in_the_same_column_is_an_error(tmp_path: Path, right: str):
+    pdf = tmp_path / "paper.pdf"
+    stream = (
+        _caption(50, 90, "Table 1. Top")
+        + _boxed_grid(50, 100, 290, 300, "J K a b")
+        + _LEFT
+        + right
+    )
+    _one_page_pdf(pdf, stream)
+
+    with pytest.raises(ValueError, match="표 1 번호가 중복"):
+        read_paper_pdf(pdf)
+
+
+_CONTINUED = r"Table 1 \(continued\)"
+
+
+@pytest.mark.parametrize(
+    ("right", "rows"),
+    [
+        pytest.param(
+            _caption(310, 590, _CONTINUED) + _boxed_grid(310, 600, 550, 750, "H I c d"),
+            ["H I", "a b", "c d"],
+            id="lower",
+        ),
+        pytest.param(
+            _caption(310, 390, _CONTINUED) + _boxed_grid(310, 400, 550, 750, "H I c d"),
+            ["H I", "a b", "c d"],
+            id="higher",
+        ),
+        pytest.param(
+            _caption(310, 30, _CONTINUED) + _boxed_grid(310, 40, 550, 140, "H I c d"),
+            ["H I", "a b", "c d"],
+            id="at-the-top",
+        ),
+        pytest.param(
+            _caption(310, 390, _CONTINUED) + _boxed_grid(310, 400, 550, 750, "v w c d"),
+            ["H I", "a b", "v w", "c d"],
+            id="higher-without-a-repeated-header",
+        ),
+    ],
+)
+def test_joins_a_table_that_goes_on_in_the_other_column(
+    tmp_path: Path, right: str, rows: list[str]
+):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, _LEFT + right)
+
+    paper = read_paper_pdf(pdf)
+
+    assert list(paper.tables) == ["1"]
+    assert paper.tables["1"].caption == "Left"
+    assert [" ".join(map(str, row)) for row in paper.tables["1"].rows] == rows
+    assert [round(box[0]) for box in paper.table_boxes[1]] == [50, 310]
+
+
+def test_table_after_a_joined_one_continues_on_the_next_page(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _LEFT
+        + _caption(310, 30, _CONTINUED)
+        + _boxed_grid(310, 40, 550, 140, "H I c d")
+        + _RIGHT
+        + _boxed_grid(310, 600, 550, 790, "H I e f"),
+        _boxed_grid(50, 40, 290, 140, "H I x y"),
+    )
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert tables["1"].rows == [["H", "I"], ["a", "b"], ["c", "d"]]
+    assert tables["2"].rows == [["H", "I"], ["e", "f"], ["x", "y"]]
 
 
 def _squeezed(text: str) -> str:
