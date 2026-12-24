@@ -418,7 +418,10 @@ class ClaudeRunner:
                 sweep()
                 if isinstance(error, str):
                     return error
-                isolation.collect(space, job.stem, ("_ko.hwpx",))
+                try:
+                    isolation.collect(space, job.stem, ("_ko.hwpx",))
+                except OSError as exc:
+                    return f"HWPX 파일을 보관하지 못했습니다: {exc}"
                 if not result.exists():
                     return "HWPX 파일을 보관하지 못했습니다."
                 return result
