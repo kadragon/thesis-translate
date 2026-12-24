@@ -33,6 +33,7 @@ _NOTE_GAP_FRACTION = 0.6
 _GUTTER_BAND = (0.35, 0.65)  # page-width fractions where a second column can start
 _GUTTER_SLACK = 10  # text and grids of one column start about this close together
 _MIN_COLUMN_LINES = 3
+_MAX_PAGE_PARTS = 2  # one part of a table in each column
 
 TABLE_CAPTION = re.compile(
     r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*|(?-i:[IVXLC]+))"
@@ -612,7 +613,8 @@ def _page_tables(
         )
         # Beside another grid, a number already read is a table only when it goes
         # on from the previous page or the other column: it says so, or repeats
-        # the header.
+        # the header. A third grid with the number of a table that starts on this
+        # page and has two parts is an error, so it stays a match.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         matches = [
             (line, match)
@@ -621,6 +623,7 @@ def _page_tables(
             and not (
                 line["top"] < beside
                 and match[1] in numbers
+                and (match[1] in continuing or len(parts[match[1]]) < _MAX_PAGE_PARTS)
                 and not goes_on(grid, match)
             )
             and previous_bottom <= line["top"] < top

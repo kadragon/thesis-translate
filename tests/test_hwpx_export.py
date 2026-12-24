@@ -1052,6 +1052,17 @@ _RIGHT = _caption(310, 590, "Table 2. Right")
             {"1": ["H I", "a b", "v w", "x y"], "2": ["J K", "c d"]},
             id="continued-caption-without-a-repeated-header",
         ),
+        pytest.param(
+            _LEFT,
+            _caption(310, 30, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 40, 550, 140, "H I x y")
+            + _caption(50, 50, r"Table 1 \(continued\)")
+            + _boxed_grid(50, 60, 290, 700, "H I v w")
+            + _caption(310, 290, "Table 1. Other")
+            + _boxed_grid(310, 300, 550, 400, "J K c d"),
+            {"1": ["H I", "a b", "v w", "x y"]},
+            id="repeated-number-after-two-continued-parts",
+        ),
     ],
 )
 def test_continues_tables_from_a_page_with_two_columns(
@@ -1092,6 +1103,11 @@ def test_number_repeated_in_the_other_column_does_not_fail_the_paper(tmp_path: P
             _caption(310, 30, r"Table 1 \(continued\)")
             + _boxed_grid(310, 40, 550, 90, "H I c d"),
             id="continued-part-ends-above",
+        ),
+        pytest.param(
+            _caption(310, 340, r"Table 1 \(continued\)")
+            + _boxed_grid(310, 350, 550, 750, "H I c d"),
+            id="continued-part-ends-below",
         ),
     ],
 )
