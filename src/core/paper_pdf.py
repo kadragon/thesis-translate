@@ -628,18 +628,21 @@ def _title(caption: str) -> str:
     return text_key(_CONTINUED_WORD.sub("", _CONTINUED_MARK.sub("", caption)))
 
 
-def _restarts(grid: Table, match: re.Match[str], original: PaperTable) -> bool:
+def _restarts(
+    grid: Table, match: re.Match[str], original: PaperTable, *, below_part: bool
+) -> bool:
     """Return whether a caption gives the number of ``original`` to a new table.
 
     A chapter or an appendix can start its table numbers again. A part of the same
-    table says so, repeats the header or the caption, or has only the number.
+    table says so, repeats the header or the caption, or has only the number. The
+    header proves nothing ``below_part``, a part of the table in the same column.
     """
     title = _title(match[2] or "")
     return (
         bool(title)
         and title != _title(original.caption)
         and not _marked(match)
-        and _table_grid(grid, "", "", "").rows[0] != original.rows[0]
+        and (below_part or _table_grid(grid, "", "", "").rows[0] != original.rows[0])
     )
 
 
@@ -704,6 +707,18 @@ def _page_tables(
             for _, header, other_marked in parts[number]
         )
 
+    def below_part(grid: Table, original: PaperTable) -> bool:
+        return any(
+            _same_column(box, grid.bbox)
+            and (
+                table.number == original.number
+                if table.number
+                else _continued_table(box, table.rows[0], previous, paired=False)
+                is original
+            )
+            for box, _, table in found
+        )
+
     for grid in grids:
         left, top, right, bottom = grid.bbox
         # On a two-column page, only grids and captions in this grid's own column
@@ -741,9 +756,10 @@ def _page_tables(
         if matches:
             line, match = matches[-1]
             number, caption = match[1], match[2] or ""
+            original = continuing.get(number)
             if (
-                _restarts(grid, match, continuing[number])
-                if number in continuing
+                _restarts(grid, match, original, below_part=below_part(grid, original))
+                if original
                 else number in numbers and not goes_on(grid, match)
             ):
                 msg = f"PDF에 표 {number} 번호가 중복됩니다."

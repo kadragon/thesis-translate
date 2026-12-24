@@ -1277,6 +1277,27 @@ _CONTINUED = r"Table 1 \(continued\)"
 
 
 @pytest.mark.parametrize(
+    "part",
+    [
+        pytest.param(
+            _caption(50, 30, _CONTINUED) + _boxed_grid(50, 40, 290, 140, "H I x y"),
+            id="captioned-part",
+        ),
+        pytest.param(_boxed_grid(50, 40, 290, 140, "H I x y"), id="captionless-part"),
+    ],
+)
+def test_number_repeated_below_a_continued_part_is_an_error(tmp_path: Path, part: str):
+    pdf = tmp_path / "paper.pdf"
+    appendix = _caption(50, 290, "Table 1. Appendix") + _boxed_grid(
+        50, 300, 290, 400, "H I c d"
+    )
+    _pages_pdf(pdf, _LEFT, part + appendix)
+
+    with pytest.raises(ValueError, match="표 1 번호가 중복"):
+        read_paper_pdf(pdf)
+
+
+@pytest.mark.parametrize(
     ("right", "rows"),
     [
         pytest.param(
