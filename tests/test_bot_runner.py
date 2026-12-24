@@ -833,6 +833,28 @@ def test_isolated_failed_export_sends_the_txt_not_a_stale_hwpx(tmp_path):
     assert "HWPX" in notifier.messages[-1][1]
 
 
+def test_isolated_failed_hwpx_copy_out_sends_the_txt_and_says_why(tmp_path):
+    run = WritingRun(_claude_ok(), _verify(0), _hwpx())
+    runner, notifier, iso = _iso_runner(tmp_path, run)
+    collect = iso.collect
+
+    def full_disk_for_hwpx(space, stem, *suffixes):
+        if suffixes:
+            raise OSError(28, "No space left on device")
+        return collect(space, stem)
+
+    iso.collect = full_disk_for_hwpx
+
+    runner(_iso_job(tmp_path))
+
+    out = tmp_path / "app" / "outputs" / "Lacy 2022"
+    assert notifier.documents == [
+        (OWNER, out / "Lacy 2022_ko.txt", "Lacy 2022.pdf 번역본")
+    ]
+    assert "No space left" in notifier.messages[-1][1]
+    assert not iso.spaces[0].root.exists()
+
+
 def test_isolated_failed_verify_sends_no_document(tmp_path):
     run = WritingRun(_claude_ok(), _verify(1, "p.3: 문단 수 4 != 5\n"))
     runner, notifier, _ = _iso_runner(tmp_path, run)
