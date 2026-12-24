@@ -692,19 +692,25 @@ def _page_tables(
     continuing = {table.number: table for _, table in previous}
     # Captioned grids of this page by number, to join a table that goes on in the
     # other column. The part on the right can stand higher and so be read first.
-    parts: dict[str, list[tuple[Box, list[str | None], bool]]] = defaultdict(list)
+    parts: dict[str, list[tuple[Box, PaperTable, bool]]] = defaultdict(list)
 
     def goes_on(grid: Table, match: re.Match[str]) -> bool:
-        number, marked = match[1], _marked(match)
+        number, marked, title = match[1], _marked(match), _title(match[2] or "")
+
+        def joins(table: PaperTable, *, marked: bool) -> bool:
+            # A part can also repeat the caption alone.
+            same_title = bool(title) and title == _title(table.caption)
+            return _continues(grid, table.rows[0], marked=marked or same_title)
+
         original = continuing.get(number)
-        if original and _continues(grid, original.rows[0], marked=marked):
+        if original and joins(original, marked=marked):
             return True
         # Two grids of one column with one number are not parts of one table.
         return not any(
             _same_column(box, grid.bbox) for box, _, _ in parts[number]
         ) and any(
-            _continues(grid, header, marked=marked or other_marked)
-            for _, header, other_marked in parts[number]
+            joins(table, marked=marked or other_marked)
+            for _, table, other_marked in parts[number]
         )
 
     def below_part(grid: Table, original: PaperTable) -> bool:
@@ -729,8 +735,8 @@ def _page_tables(
         )
         # Beside another grid, a number already read is a table only when it goes
         # on from the previous page or the other column: it says so, or repeats
-        # the header. A third grid with the number of a table that starts on this
-        # page and has two parts is an error, so it stays a match.
+        # the caption or the header. A third grid with the number of a table that
+        # starts on this page and has two parts is an error, so it stays a match.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         above = [
             (line, match)
@@ -776,7 +782,7 @@ def _page_tables(
         )
         found.append((grid.bbox, area, table))
         if matches:
-            parts[number].append((grid.bbox, table.rows[0], _marked(match)))
+            parts[number].append((grid.bbox, table, _marked(match)))
     return found, [_box(line) for line, _ in captions if line not in claimed]
 
 

@@ -1129,6 +1129,15 @@ _RIGHT = _caption(310, 590, "Table 2. Right")
         ),
         pytest.param(
             _LEFT,
+            _caption(50, 30, "Table 2. New")
+            + _boxed_grid(50, 40, 290, 300, "J K c d")
+            + _caption(310, 190, "Table 1. Left")
+            + _boxed_grid(310, 200, 550, 400, "v w x y"),
+            {"1": ["H I", "a b", "v w", "x y"], "2": ["J K", "c d"]},
+            id="repeated-caption-without-a-repeated-header",
+        ),
+        pytest.param(
+            _LEFT,
             _caption(310, 30, r"Table 1 \(continued\)")
             + _boxed_grid(310, 40, 550, 140, "H I x y")
             + _caption(50, 50, r"Table 1 \(continued\)")
@@ -1319,6 +1328,24 @@ def test_number_repeated_below_a_continued_part_is_an_error(tmp_path: Path, part
             _caption(310, 390, _CONTINUED) + _boxed_grid(310, 400, 550, 750, "v w c d"),
             ["H I", "a b", "v w", "c d"],
             id="higher-without-a-repeated-header",
+        ),
+        pytest.param(
+            _caption(310, 390, "Table 1. Left")
+            + _boxed_grid(310, 400, 550, 750, "v w c d"),
+            ["H I", "a b", "v w", "c d"],
+            id="higher-with-the-same-caption",
+        ),
+        pytest.param(
+            _caption(310, 390, "Table 1. Left continued")
+            + _boxed_grid(310, 400, 550, 750, "v w c d"),
+            ["H I", "a b", "v w", "c d"],
+            id="higher-with-a-mark-without-a-sign",
+        ),
+        pytest.param(
+            _caption(310, 590, "Table 1. Left")
+            + _boxed_grid(310, 600, 550, 750, "v w c d"),
+            ["H I", "a b", "v w", "c d"],
+            id="lower-with-the-same-caption",
         ),
     ],
 )
