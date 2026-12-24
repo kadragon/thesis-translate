@@ -303,6 +303,49 @@ def test_commands_report_missing_input_file(tmp_path, monkeypatch, caplog, comma
     assert "missing_" in caplog.text
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        ["verify", "a_en.txt", "a_ko.txt"],
+        ["dual", "a_en.txt", "a_ko.txt"],
+        ["format", "a_ko.txt"],
+        ["polish", "a_ko.txt", "--commas"],
+        ["hwpx", "paper.pdf", "a_en.txt", "a_ko.txt"],
+    ],
+)
+def test_commands_report_text_files_that_are_not_utf8(
+    tmp_path, monkeypatch, caplog, command
+):
+    monkeypatch.chdir(tmp_path)
+    _write(tmp_path / "a_en.txt", "p.1\nBody.\n")
+    korean = tmp_path / "a_ko.txt"
+    korean.write_bytes("p.1\n본문.\n".encode("cp949"))
+    original = korean.read_bytes()
+
+    with patch("src.main.configure_logging"):
+        assert main(command) == 1
+
+    (record,) = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert record.getMessage() == "UTF-8 텍스트 파일이 아닙니다: a_ko.txt"
+    assert korean.read_bytes() == original
+
+
+@pytest.mark.parametrize("command", ["verify", "terms-check"])
+def test_term_file_that_is_not_utf8_is_named(tmp_path, caplog, command):
+    source, terms = tmp_path / "a_en.txt", tmp_path / "terms.json"
+    _write(source, "p.1\nBody.\n")
+    terms.write_bytes('[{"term": "a", "translation": "가"}]'.encode("cp949"))
+    arguments = {
+        "verify": [str(source), str(source), "--glossary", str(terms)],
+        "terms-check": [str(terms)],
+    }
+
+    with patch("src.main.configure_logging"):
+        assert main([command, *arguments[command]]) == 1
+
+    assert f"UTF-8 텍스트 파일이 아닙니다: {terms}" in caplog.text
+
+
 def test_verify_default_glossary_resolves_from_project_root(
     tmp_path, monkeypatch, caplog
 ):

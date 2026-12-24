@@ -457,6 +457,19 @@ def test_cli_returns_a_readable_error_for_malformed_pdfs(
     assert not korean.with_suffix(".hwpx").exists()
 
 
+def test_export_names_a_tables_file_that_is_not_utf8(
+    inputs: tuple[Path, Path, Path], tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pdf, source, korean = inputs
+    tables = tmp_path / "t.json"
+    tables.write_bytes('{"1": {"rows": [["단계"]]}}'.encode("cp949"))
+    command = ["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)]
+    assert main(command) == 1
+    output = _squeezed(capsys.readouterr().out)
+    assert _squeezed(f"UTF-8 텍스트 파일이 아닙니다: {tables}") in output
+    assert not korean.with_suffix(".hwpx").exists()
+
+
 @pytest.mark.parametrize(
     ("error", "message"),
     [
