@@ -32,6 +32,7 @@ from src.core.polish import remove_connective_commas
 from src.hwpx_cli import add_commands
 from src.utils.output_formatter import OutputFormatter
 from src.utils.rich_logging import configure_logging
+from src.utils.text_file import NotUtf8Error, read_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -225,7 +226,7 @@ def _polish(args: argparse.Namespace) -> int:
         return 1
     path = Path(args.file)
     text, count = remove_connective_commas(
-        path.read_text(encoding="utf-8"), [entry["translation"] for entry in terms]
+        read_text(path), [entry["translation"] for entry in terms]
     )
     path.write_text(text, encoding="utf-8")
     logger.info("연결어미 뒤 쉼표 %d개를 지웠습니다: %s", count, path)
@@ -310,6 +311,9 @@ def main(argv: list[str] | None = None) -> int:
         code: int = args.handler(args)
     except FileNotFoundError as exc:
         logger.error("파일을 찾을 수 없습니다: %s", exc.filename or exc)  # noqa: TRY400
+        return 1
+    except NotUtf8Error as exc:
+        logger.error("%s", exc)  # noqa: TRY400
         return 1
     return code
 

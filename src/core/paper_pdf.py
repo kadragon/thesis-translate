@@ -15,7 +15,7 @@ from pdfplumber.utils import extract_text
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
     from pathlib import Path
 
     from pdfplumber.page import Page
@@ -27,6 +27,7 @@ _MAX_CAPTION_GAP = 50
 _MAX_HEADING_LENGTH = 150
 _MIN_TITLE_WORDS = 2
 _CONTINUATION_PAGE_FRACTION = 0.20
+_PAGE_BREAK_SLACK = 50  # tables cut by one page break end about this close together
 _NOTE_LINE_ALIGNMENT = 8
 _NOTE_GAP_FRACTION = 0.6
 
@@ -359,41 +360,137 @@ def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
     return " ".join(chunks)
 
 
+def _same_column(a: Box, b: Box) -> bool:
+    return a[0] < b[2] and b[0] < a[2]
+
+
+def _continued_table(
+    box: Box,
+    header: list[str | None],
+    previous: list[tuple[Box, PaperTable]],
+    *,
+    paired: bool,
+) -> PaperTable | None:
+    """Return the table of the previous page whose header this grid repeats.
+
+    When several have that header, the one that ends lowest continues, unless
+    another stands beside it in this grid's own column. That one continues when
+    the page break cut both: they end close together, or ``paired`` says that both
+    columns go on with this header. Otherwise the table that starts first does.
+    """
+    matches = [item for item in previous if item[1].rows[0] == header]
+    if not matches:
+        return None
+    lowest = max(matches, key=lambda item: item[0][3])
+    beside = [item for item in matches if item[0][3] > lowest[0][1]]
+    own = max(
+        (item for item in beside if _same_column(item[0], box)),
+        key=lambda item: item[0][3],
+        default=lowest,
+    )
+    if paired or own[0][3] > lowest[0][3] - _PAGE_BREAK_SLACK:
+        return own[1]
+    return min(own, lowest, key=lambda item: item[0][1])[1]
+
+
 def _captioned_tables(
-    page: Page, lines: list[dict[str, Any]], previous: PaperTable | None
-) -> Iterator[tuple[Box, PaperTable]]:
+    page: Page,
+    lines: list[dict[str, Any]],
+    previous: list[tuple[Box, PaperTable]],
+    known: Iterable[str],
+) -> Iterator[tuple[Box, Box, PaperTable]]:
+    """Yield the page's tables as grid box, box with the caption, and table.
+
+    ``previous`` holds the tables that may continue here, with their caption boxes.
+    """
+    found = _page_tables(page, lines, previous, known)
+    for box, area, table in found:
+        if table.number:
+            yield box, area, table
+            continue
+        # A captionless table is a continuation only when its top row repeats
+        # a header from the previous page. Other tables require their own caption.
+        header = table.rows[0]
+        paired = any(
+            not other.number and other.rows[0] == header and not _same_column(box, side)
+            for side, _, other in found
+        )
+        original = _continued_table(box, header, previous, paired=paired)
+        if original:
+            yield (
+                box,
+                area,
+                replace(table, number=original.number, caption=original.caption),
+            )
+
+
+def _continues(
+    grid: Table, caption: re.Match[str], header: list[str | None] | None
+) -> bool:
+    if header is None or len(header) != len(grid.columns):
+        return False
+    # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
+    marked = caption.string[caption.end(1) :].lstrip().startswith("(")
+    return marked or _table_grid(grid, "", "", "").rows[0] == header
+
+
+def _page_tables(
+    page: Page,
+    lines: list[dict[str, Any]],
+    previous: list[tuple[Box, PaperTable]],
+    known: Iterable[str],
+) -> list[tuple[Box, Box, PaperTable]]:
+    """Read captioned grids, and captionless ones at the page top with no number."""
     captions = [
         (line, m) for line in lines if (m := TABLE_CAPTION.fullmatch(line["text"]))
     ]
-    if not captions and previous is None:
-        return
-    previous_bottom = page.bbox[1]
+    found: list[tuple[Box, Box, PaperTable]] = []
+    if not captions and not previous:
+        return found
+    earlier: list[Box] = []
+    claimed: list[dict[str, Any]] = []
+    numbers = set(known)
+    continuing = {table.number: table.rows[0] for _, table in previous}
     for grid in sorted(page.find_tables(), key=lambda value: value.bbox[1]):
         left, top, right, bottom = grid.bbox
-        # A caption in the other column of a two-column page is not this grid's.
+        # On a two-column page, only grids and captions in this grid's own column
+        # count. A caption that spans both columns goes to the first grid below it.
+        previous_bottom = max(
+            (box[3] for box in earlier if _same_column(box, grid.bbox)),
+            default=page.bbox[1],
+        )
+        # Beside another grid, a number already read is a table only when it
+        # continues one of the previous page: it says so, or repeats the header.
+        beside = earlier[-1][3] if earlier else page.bbox[1]
         matches = [
-            match
+            (line, match)
             for line, match in captions
-            if previous_bottom <= line["top"] < top
+            if line not in claimed
+            and not (
+                line["top"] < beside
+                and match[1] in numbers
+                and not _continues(grid, match, continuing.get(match[1]))
+            )
+            and previous_bottom <= line["top"] < top
             and top - line["bottom"] <= _MAX_CAPTION_GAP
             and line["x0"] < right
             and line["x1"] > left
         ]
-        previous_bottom = bottom
+        earlier.append(grid.bbox)
+        area = grid.bbox
         if matches:
-            match = matches[-1]
-            yield (
-                grid.bbox,
-                _table_grid(grid, match[1], match[2] or "", _table_note(lines, bottom)),
-            )
+            line, match = matches[-1]
+            claimed.append(line)
+            area = (left, line["top"], right, bottom)
+            numbers.add(match[1])
+            number, caption = match[1], match[2] or ""
         elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
-            candidate = _table_grid(
-                grid, previous.number, previous.caption, _table_note(lines, bottom)
-            )
-            # A captionless table is a continuation only when its top row repeats
-            # the previous page's header. Other tables require their own caption.
-            if candidate.rows[0] == previous.rows[0]:
-                yield grid.bbox, candidate
+            number = caption = ""
+        else:
+            continue
+        table = _table_grid(grid, number, caption, _table_note(lines, bottom))
+        found.append((grid.bbox, area, table))
+    return found
 
 
 def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
@@ -552,22 +649,22 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
         raise ValueError(msg)
     paper = PaperPDF(_cover_bibliography(pdf))
     lines_by_page = [page.extract_text_lines() for page in pdf.pages]
-    previous = None
+    previous: list[tuple[Box, PaperTable]] = []
     for page, lines in zip(pdf.pages, lines_by_page, strict=True):
-        found = list(_captioned_tables(page, lines, previous))
-        tables = [table for _, table in found]
+        found = list(_captioned_tables(page, lines, previous, paper.tables))
+        tables = [table for _, _, table in found]
         if found:
-            paper.table_boxes[page.page_number] = [box for box, _ in found]
+            paper.table_boxes[page.page_number] = [box for box, _, _ in found]
         for table in tables:
             prior = paper.tables.get(table.number)
             if prior is not None:
-                if previous is None or previous.number != table.number:
+                if all(table.number != earlier.number for _, earlier in previous):
                     msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
                     raise ValueError(msg)
                 paper.tables[table.number] = _extend_table(prior, table)
             else:
                 paper.tables[table.number] = table
-        previous = paper.tables[tables[-1].number] if tables else None
+        previous = [(area, paper.tables[table.number]) for _, area, table in found]
         for line in lines:
             text = line["text"]
             if (

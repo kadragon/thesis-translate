@@ -411,6 +411,18 @@ def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):
     assert "표 3" in last
 
 
+def test_old_hwpx_that_cannot_be_removed_sends_the_txt_and_says_why(tmp_path):
+    ko = _write_outputs(tmp_path)
+    (tmp_path / "Lacy 2022_ko.hwpx").mkdir()  # unlink() raises OSError
+    run = FakeRun(_claude_ok(), _verify(0))
+    runner, notifier = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    assert notifier.documents == [(OWNER, ko, "Lacy 2022.pdf 번역본")]
+    assert "이전 HWPX 파일을 지우지 못했습니다" in notifier.messages[-1][1]
+
+
 def test_hwpx_export_that_cannot_run_sends_the_txt(tmp_path):
     ko = _write_outputs(tmp_path)
     timeout = subprocess.TimeoutExpired(["hwpx"], 300)
@@ -831,6 +843,27 @@ def test_isolated_failed_export_sends_the_txt_not_a_stale_hwpx(tmp_path):
         (OWNER, out / "Lacy 2022_ko.txt", "Lacy 2022.pdf 번역본")
     ]
     assert "HWPX" in notifier.messages[-1][1]
+
+
+@pytest.mark.parametrize("place", ["outputs", "work"])
+def test_isolated_old_hwpx_that_cannot_be_removed_sends_the_txt(tmp_path, place):
+    out = tmp_path / "app" / "outputs" / "Lacy 2022"
+
+    def claude(_argv, kwargs):
+        blocked = out if place == "outputs" else kwargs["cwd"]
+        (blocked / "Lacy 2022_ko.hwpx").mkdir(parents=True)  # unlink() raises OSError
+        return _claude_ok()
+
+    run = WritingRun(claude, _verify(0))
+    runner, notifier, iso = _iso_runner(tmp_path, run)
+
+    runner(_iso_job(tmp_path))
+
+    assert notifier.documents == [
+        (OWNER, out / "Lacy 2022_ko.txt", "Lacy 2022.pdf 번역본")
+    ]
+    assert "이전 HWPX 파일을 지우지 못했습니다" in notifier.messages[-1][1]
+    assert not iso.spaces[0].root.exists()
 
 
 def test_isolated_failed_hwpx_copy_out_sends_the_txt_and_says_why(tmp_path):

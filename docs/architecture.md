@@ -5,11 +5,11 @@
 | Path | Role | May import |
 |------|------|-----------|
 | `src/core/pdf_extractor.py` | PDF metadata and `pdftotext -bbox-layout` → cleaned paragraph blocks with `p.N` markers, with text-layer checks | `core`, stdlib |
-| `src/core/alignment.py` | Block I/O and `verify` checks (structure, numbers, figure refs, terms) | stdlib |
+| `src/core/alignment.py` | Block I/O and `verify` checks (structure, numbers, figure refs, terms) | `utils`, stdlib |
 | `src/core/paper_pdf.py` | PDF bibliography, text headings, native table grids and references | stdlib, `pdfplumber` |
 | `src/core/hwpx_export.py` | Academic HWPX styling and assembly | `core`, stdlib, `python-hwpx` |
-| `src/hwpx_cli.py` | Aligned HWPX export and table JSON commands | `core`, stdlib |
-| `src/utils/` | Output formatting, Rich logging | stdlib, `rich` |
+| `src/hwpx_cli.py` | Aligned HWPX export and table JSON commands | `core`, `utils`, stdlib |
+| `src/utils/` | Output formatting, Rich logging, UTF-8 text reads | stdlib, `rich` |
 | `src/main.py` | `thesis-translate extract\|verify\|format\|dual` CLI | `core`, `utils` |
 | `src/bot/` | Telegram bot: `config` (env), `telegram_api` (urllib client), `handler` (allowlist, PDF/size checks), `intake` (download, stem), `jobs` (queue), `main` (poll loop, wiring) | `core`, `utils`, stdlib `subprocess` |
 

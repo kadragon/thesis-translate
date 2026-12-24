@@ -1,7 +1,10 @@
 """Output formatting utility for translation results."""
 
+import io
 import logging
 from pathlib import Path
+
+from src.utils.text_file import read_text
 
 logger = logging.getLogger(__name__)
 
@@ -22,11 +25,11 @@ class OutputFormatter:
 
         Raises:
             FileNotFoundError: If the file does not exist.
+            NotUtf8Error: If the file is not UTF-8.
         """
         output_path = Path(file_path)
 
-        with output_path.open(encoding="utf-8") as f:
-            lines = f.readlines()
+        lines = io.StringIO(read_text(output_path)).readlines()
 
         new_lines = []
         for line in lines:

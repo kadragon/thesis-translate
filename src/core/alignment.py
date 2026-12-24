@@ -8,6 +8,8 @@ from collections import Counter
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal, TypedDict
 
+from src.utils.text_file import read_text
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -34,7 +36,7 @@ _FIGURE_REFS = (
 
 def read_blocks(path: str) -> list[str]:
     """Return the non-empty lines of a file, stripped."""
-    lines = Path(path).read_text(encoding="utf-8").splitlines()
+    lines = read_text(Path(path)).splitlines()
     return [line.strip() for line in lines if line.strip()]
 
 
@@ -207,7 +209,7 @@ def _read_term_file(path: Path) -> list[dict[str, str]]:
     if not path.is_file():
         return []
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(read_text(path))
     except json.JSONDecodeError as exc:
         msg = f"{path}: {exc}"
         raise ValueError(msg) from exc

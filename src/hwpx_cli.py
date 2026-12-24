@@ -15,6 +15,7 @@ from hwpx.errors import HwpxError
 from src.core.alignment import PAGE_MARKER, find_misalignments, load_terms, read_blocks
 from src.core.hwpx_export import build_hwpx, prepare_translated_tables
 from src.core.paper_pdf import read_paper_pdf
+from src.utils.text_file import read_text
 
 if TYPE_CHECKING:
     import argparse
@@ -48,7 +49,7 @@ def _export(args: argparse.Namespace) -> int:
         return 1
     try:
         paper = read_paper_pdf(args.pdf)
-        raw = json.loads(args.tables.read_text(encoding="utf-8")) if args.tables else {}
+        raw = json.loads(read_text(args.tables)) if args.tables else {}
         tables, missing_translations = prepare_translated_tables(raw, paper, source)
         if missing_translations:
             logger.warning("원문 셀을 넣습니다. 표 %s", ", ".join(missing_translations))
