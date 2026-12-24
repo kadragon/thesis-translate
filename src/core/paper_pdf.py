@@ -10,7 +10,9 @@ from itertools import pairwise
 from typing import TYPE_CHECKING, Any
 
 import pdfplumber
+from pdfminer.pdfexceptions import PDFException, PSException
 from pdfplumber.utils import extract_text
+from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -544,46 +546,60 @@ def _reference_list(
     return tagged_entries or _flat_references(entries(flat))
 
 
+def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
+    if not pdf.pages:
+        msg = "PDF에 페이지가 없습니다."
+        raise ValueError(msg)
+    paper = PaperPDF(_cover_bibliography(pdf))
+    lines_by_page = [page.extract_text_lines() for page in pdf.pages]
+    previous = None
+    for page, lines in zip(pdf.pages, lines_by_page, strict=True):
+        found = list(_captioned_tables(page, lines, previous))
+        tables = [table for _, table in found]
+        if found:
+            paper.table_boxes[page.page_number] = [box for box, _ in found]
+        for table in tables:
+            prior = paper.tables.get(table.number)
+            if prior is not None:
+                if previous is None or previous.number != table.number:
+                    msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
+                    raise ValueError(msg)
+                paper.tables[table.number] = _extend_table(prior, table)
+            else:
+                paper.tables[table.number] = table
+        previous = paper.tables[tables[-1].number] if tables else None
+        for line in lines:
+            text = line["text"]
+            if (
+                len(text) <= _MAX_HEADING_LENGTH
+                and not TABLE_CAPTION.match(text)
+                and _bold_heading(line)
+            ):
+                key = text_key(text)
+                paper.headings[key] = 2
+                if not (TABLE_NOTE.match(text) or _FIGURE_CAPTION.match(text)):
+                    paper.heading_lines.setdefault(page.page_number, set()).add(key)
+    tagged_levels: dict[str, int] = {}
+    tagged = _tagged_content(pdf, tagged_levels)
+    paper.headings.update(tagged_levels)
+    paper.tagged_headings = bool(tagged_levels)
+    paper.references = _reference_list(pdf, lines_by_page, paper.bibliography, tagged)
+    return paper
+
+
 def read_paper_pdf(path: Path) -> PaperPDF:
-    """Read the PDF once, without invoking an external process or network lookup."""
-    with pdfplumber.open(path) as pdf:
-        if not pdf.pages:
-            msg = "PDF에 페이지가 없습니다."
-            raise ValueError(msg)
-        paper = PaperPDF(_cover_bibliography(pdf))
-        lines_by_page = [page.extract_text_lines() for page in pdf.pages]
-        previous = None
-        for page, lines in zip(pdf.pages, lines_by_page, strict=True):
-            found = list(_captioned_tables(page, lines, previous))
-            tables = [table for _, table in found]
-            if found:
-                paper.table_boxes[page.page_number] = [box for box, _ in found]
-            for table in tables:
-                prior = paper.tables.get(table.number)
-                if prior is not None:
-                    if previous is None or previous.number != table.number:
-                        msg = f"PDF에 표 {table.number} 번호가 중복됩니다."
-                        raise ValueError(msg)
-                    paper.tables[table.number] = _extend_table(prior, table)
-                else:
-                    paper.tables[table.number] = table
-            previous = paper.tables[tables[-1].number] if tables else None
-            for line in lines:
-                text = line["text"]
-                if (
-                    len(text) <= _MAX_HEADING_LENGTH
-                    and not TABLE_CAPTION.match(text)
-                    and _bold_heading(line)
-                ):
-                    key = text_key(text)
-                    paper.headings[key] = 2
-                    if not (TABLE_NOTE.match(text) or _FIGURE_CAPTION.match(text)):
-                        paper.heading_lines.setdefault(page.page_number, set()).add(key)
-        tagged_levels: dict[str, int] = {}
-        tagged = _tagged_content(pdf, tagged_levels)
-        paper.headings.update(tagged_levels)
-        paper.tagged_headings = bool(tagged_levels)
-        paper.references = _reference_list(
-            pdf, lines_by_page, paper.bibliography, tagged
-        )
-        return paper
+    """Read the PDF once, without invoking an external process or network lookup.
+
+    Raise ``OSError`` when the file cannot be opened and ``ValueError`` when its
+    content cannot be read, whichever PDF library reports it.
+    """
+    try:
+        with pdfplumber.open(path) as pdf:
+            return _paper(pdf)
+    except (
+        PDFException,
+        PSException,
+        PdfminerException,
+        MalformedPDFException,
+    ) as exc:
+        raise ValueError(str(exc)) from exc

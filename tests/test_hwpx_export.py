@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 import shutil
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 from xml.etree import ElementTree as ET
 from zipfile import ZipFile
 
 import pytest
+from pdfminer.pdfdocument import PDFPasswordIncorrect
+from pdfminer.pdfexceptions import PDFValueError
+from pdfminer.psexceptions import PSEOF
+from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 from src.core.paper_pdf import heading_levels, read_paper_pdf, text_key
 from src.main import main
@@ -450,6 +455,29 @@ def test_cli_returns_a_readable_error_for_malformed_pdfs(
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
     assert "HWPX 저장 실패" in capsys.readouterr().out
     assert not korean.with_suffix(".hwpx").exists()
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (PDFValueError("bad value"), "bad value"),
+        (PSEOF("Unexpected EOF"), "Unexpected EOF"),
+        (MalformedPDFException("bad page box"), "bad page box"),
+        (PdfminerException(PDFPasswordIncorrect()), "PDFPasswordIncorrect"),
+    ],
+)
+def test_read_paper_pdf_reports_library_errors_as_value_errors(
+    tmp_path: Path, error: Exception, message: str
+) -> None:
+    pdf = tmp_path / "paper.pdf"
+    _pdf(pdf)
+    with (
+        patch("pdfplumber.page.Page.extract_text_lines", side_effect=error),
+        pytest.raises(ValueError, match=f"^{message}$") as caught,
+    ):
+        read_paper_pdf(pdf)
+    assert type(caught.value) is ValueError
+    assert caught.value.__cause__ is error
 
 
 def test_keeps_paper_citation_after_the_last_table_note(
