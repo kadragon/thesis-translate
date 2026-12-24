@@ -749,7 +749,35 @@ _RIGHT = _caption(310, 590, "Table 2. Right")
             _LEFT + _RIGHT + _boxed_grid(310, 600, 550, 700, "H I c d"),
             _boxed_grid(310, 40, 550, 140, "H I x y"),
             {"1": ["H I", "a b", "x y"], "2": ["H I", "c d"]},
-            id="same-header-only-the-lowest-table-was-cut",
+            id="same-header-first-table-is-lowest-in-the-other-column",
+        ),
+        pytest.param(
+            _caption(50, 390, "Table 1. Left")
+            + _boxed_grid(50, 400, 290, 650, "H I a b")
+            + _RIGHT
+            + _boxed_grid(310, 600, 550, 790, "H I c d"),
+            _boxed_grid(50, 40, 290, 140, "H I x y"),
+            {"1": ["H I", "a b", "x y"], "2": ["H I", "c d"]},
+            id="same-header-first-table-is-in-the-same-column",
+        ),
+        pytest.param(
+            # Table 1 ends between the caption and the grid of table 2.
+            _caption(50, 390, "Table 1. Left")
+            + _boxed_grid(50, 400, 290, 592, "H I a b")
+            + _RIGHT
+            + _boxed_grid(310, 600, 550, 790, "H I c d"),
+            _boxed_grid(50, 40, 290, 140, "H I x y"),
+            {"1": ["H I", "a b", "x y"], "2": ["H I", "c d"]},
+            id="same-header-first-table-ends-beside-a-caption",
+        ),
+        pytest.param(
+            _caption(50, 90, "Table 1. Top")
+            + _boxed_grid(50, 100, 290, 300, "H I a b")
+            + _RIGHT
+            + _boxed_grid(310, 600, 550, 790, "H I c d"),
+            _boxed_grid(50, 40, 290, 140, "H I x y"),
+            {"1": ["H I", "a b"], "2": ["H I", "c d", "x y"]},
+            id="same-header-first-table-ended-before-the-second",
         ),
         pytest.param(
             _LEFT
