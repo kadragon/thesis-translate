@@ -588,10 +588,14 @@ def _page_tables(
 
     def goes_on(grid: Table, match: re.Match[str]) -> bool:
         number, marked = match[1], _marked(match)
-        return _continues(grid, continuing.get(number), marked=marked) or any(
-            not _same_column(box, grid.bbox)
-            and _continues(grid, header, marked=marked or other_marked)
-            for box, header, other_marked in parts[number]
+        if _continues(grid, continuing.get(number), marked=marked):
+            return True
+        # Two grids of one column with one number are not parts of one table.
+        return not any(
+            _same_column(box, grid.bbox) for box, _, _ in parts[number]
+        ) and any(
+            _continues(grid, header, marked=marked or other_marked)
+            for _, header, other_marked in parts[number]
         )
 
     for grid in grids:

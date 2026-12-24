@@ -1057,14 +1057,18 @@ def test_number_repeated_in_the_other_column_does_not_fail_the_paper(tmp_path: P
     assert len(paper.table_boxes[1]) == 1
 
 
-def test_number_repeated_in_the_same_column_is_an_error(tmp_path: Path):
+@pytest.mark.parametrize("right", ["", "continued"])
+def test_number_repeated_in_the_same_column_is_an_error(tmp_path: Path, right: str):
     pdf = tmp_path / "paper.pdf"
-    _one_page_pdf(
-        pdf,
+    stream = (
         _caption(50, 90, "Table 1. Top")
-        + _boxed_grid(50, 100, 290, 300, "H I a b")
-        + _LEFT,
+        + _boxed_grid(50, 100, 290, 300, "J K a b")
+        + _LEFT
     )
+    if right:
+        stream += _caption(310, 30, r"Table 1 \(continued\)")
+        stream += _boxed_grid(310, 40, 550, 90, "H I c d")
+    _one_page_pdf(pdf, stream)
 
     with pytest.raises(ValueError, match="표 1 번호가 중복"):
         read_paper_pdf(pdf)
