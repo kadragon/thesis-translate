@@ -45,12 +45,18 @@ TABLE_CAPTION = re.compile(
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
-# A mark after the caption, or in place of it: "Table 1. Results (continued)".
-_CONTINUED_CAPTION = re.compile(
-    r"\b(?:cont(?:['\u2019]?d|inued|inuation|inuaci[oó]n|inuação)?|concluded|계속)\b"
-    r"(?:\W+(?:from|on)\b.*\bp(?:age|p)?\b.*)?\W*$",
+# A mark after the caption, or in place of it: "Table 1. Results (continued)". The
+# words also end plain titles, so a mark needs brackets or a separator before it,
+# and a noun ("treatment continuation") needs brackets.
+_CONTINUED = r"(?:cont(?:['\u2019]?d|inued)?|concluded|계속)\b"
+_CONTINUATION = r"(?:continuation|continuaci[oó]n|continuação)\b"
+_CONTINUED_FROM = r"(?:\W+(?:from|on)\b.*\bp(?:age|p)?\b.*)?\W*$"
+_CONTINUED_MARK = re.compile(
+    rf"(?:(?:^|[(\[])\s*(?:{_CONTINUED}|{_CONTINUATION})"
+    rf"|(?:[,;:.\u2013\u2014]|\s-)\s*{_CONTINUED}){_CONTINUED_FROM}",
     re.IGNORECASE,
 )
+_CONTINUED_WORD = re.compile(rf"\b{_CONTINUED}{_CONTINUED_FROM}", re.IGNORECASE)
 _TABLE_LABEL = re.compile(
     r"\b(?:table|tabla|tabela|표)\s+(?:\d|(?-i:[IVXLC]))", re.IGNORECASE
 )
@@ -614,8 +620,12 @@ def _captioned_tables(
 def _marked(caption: re.Match[str]) -> bool:
     # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
     return caption.string[caption.end(1) :].lstrip().startswith("(") or bool(
-        _CONTINUED_CAPTION.search(caption[2] or "")
+        _CONTINUED_MARK.search(caption[2] or "")
     )
+
+
+def _title(caption: str) -> str:
+    return text_key(_CONTINUED_WORD.sub("", _CONTINUED_MARK.sub("", caption)))
 
 
 def _restarts(grid: Table, match: re.Match[str], original: PaperTable) -> bool:
@@ -624,10 +634,10 @@ def _restarts(grid: Table, match: re.Match[str], original: PaperTable) -> bool:
     A chapter or an appendix can start its table numbers again. A part of the same
     table says so, repeats the header or the caption, or has only the number.
     """
-    caption = text_key(match[2] or "")
+    title = _title(match[2] or "")
     return (
-        bool(caption)
-        and caption != text_key(_CONTINUED_CAPTION.sub("", original.caption))
+        bool(title)
+        and title != _title(original.caption)
         and not _marked(match)
         and _table_grid(grid, "", "", "").rows[0] != original.rows[0]
     )

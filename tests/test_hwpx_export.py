@@ -1154,7 +1154,17 @@ def test_continues_tables_from_a_page_with_two_columns(
     } == rows
 
 
-@pytest.mark.parametrize("caption", ["Table 1. Appendix", "Table 1. Left over"])
+@pytest.mark.parametrize(
+    "caption",
+    [
+        "Table 1. Appendix",
+        "Table 1. Left over",
+        "Table 1. Predictors of treatment continuation",
+        "Table 1. Initiation, continuation",
+        "Table 1. Schools where the study continued",
+        r"Table 1. Rates \(treatment continuation\)",
+    ],
+)
 def test_restarted_number_on_the_next_page_is_an_error(tmp_path: Path, caption: str):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(
@@ -1175,6 +1185,9 @@ def test_restarted_number_on_the_next_page_is_an_error(tmp_path: Path, caption: 
         pytest.param("Table 1. Continued", "v w x y", id="mark-for-a-caption"),
         # The standard encoding shows this apostrophe as a curly one.
         pytest.param(r"Table 1. Left \(cont'd\)", "v w x y", id="short-mark"),
+        pytest.param("Table 1. Left continued", "v w x y", id="mark-without-a-sign"),
+        pytest.param(r"Table 1. Left \(continuation\)", "v w x y", id="noun"),
+        pytest.param("Table 1. Other - continued", "v w x y", id="mark-after-a-dash"),
         pytest.param("Table 1. Left, contd.", "v w x y", id="short-mark-in-one-word"),
         pytest.param(
             r"Table 1. Left \(continued from p. 3\)", "v w x y", id="mark-with-p"
