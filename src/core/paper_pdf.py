@@ -33,6 +33,7 @@ _NOTE_GAP_FRACTION = 0.6
 _GUTTER_BAND = (0.35, 0.65)  # page-width fractions where a second column can start
 _GUTTER_SLACK = 10  # text and grids of one column start about this close together
 _MIN_COLUMN_LINES = 3
+_MIN_WIDE_LINES = 2  # of the lines of a column with short ones
 _MIN_LINE_FRACTION = 0.15  # of the page width; parts of table notes are narrower
 _GRID_WEIGHT = 2  # lines of text that a grid across the page middle counts for
 _MAX_GRID_INDENT = 30
@@ -44,6 +45,18 @@ TABLE_CAPTION = re.compile(
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
+# A mark after the caption, or in place of it: "Table 1. Results (continued)". The
+# words also end plain titles, so a mark needs brackets or a separator before it,
+# and a noun ("treatment continuation") needs brackets.
+_CONTINUED = r"(?:cont(?:['\u2019]?d|inued)?|concluded|계속)\b"
+_CONTINUATION = r"(?:continuation|continuaci[oó]n|continuação)\b"
+_CONTINUED_FROM = r"(?:\W+(?:from|on)\b.*\bp(?:age|p)?\b.*)?\W*$"
+_CONTINUED_MARK = re.compile(
+    rf"(?:(?:^|[(\[])\s*(?:{_CONTINUED}|{_CONTINUATION})"
+    rf"|(?:[,;:.\u2013\u2014]|\s-)\s*{_CONTINUED}){_CONTINUED_FROM}",
+    re.IGNORECASE,
+)
+_CONTINUED_WORD = re.compile(rf"\b{_CONTINUED}{_CONTINUED_FROM}", re.IGNORECASE)
 _TABLE_LABEL = re.compile(
     r"\b(?:table|tabla|tabela|표)\s+(?:\d|(?-i:[IVXLC]))", re.IGNORECASE
 )
@@ -444,43 +457,67 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
     """Return where the right column of a two-column page starts, if it has one.
 
     Text outside the grids shows it when more lines start there than run across
-    it. A page with little text shows it by a grid that stands right of another.
+    it. A page with little text shows it by a grid that stands right of another, or
+    by lines of which some are too short to tell them from parts of a table note.
     """
     left, _, right, _ = page.bbox
     low, high = (left + part * (right - left) for part in _GUTTER_BAND)
+    split = [_split_line(line, every=True) for line in lines]
     text = [
         _box(part)
-        for line in lines
-        for part in _split_line(line, every=True)
+        for parts in split
+        for part in parts
         if not any(_inside(part, box) for box in grids)
     ]
     wide = _MIN_LINE_FRACTION * (right - left)
     starts = Counter(
         round(x0) for x0, _, x1, _ in text if low < x0 < high and x1 - x0 >= wide
     )
-    if starts:
-        start, count = starts.most_common(1)[0]
+
+    def most_common(counts: Counter[int]) -> int | None:
+        if not counts:
+            return None
+        start, count = counts.most_common(1)[0]
         across = sum(
             box[0] < start - _GUTTER_SLACK and box[2] > start + _GUTTER_SLACK
             for box in text + grids * _GRID_WEIGHT
         )
-        if count >= _MIN_COLUMN_LINES and count > across:
-            return start
+        return start if count >= _MIN_COLUMN_LINES and count > across else None
+
+    if (start := most_common(starts)) is not None:
+        return start
     sides = [
-        (box[0], max(ends))
+        (box[0], max(ends), box[1])
         for box in grids
         if low < box[0] < high
         and (ends := [other[2] for other in grids if other[2] <= box[0]])
     ]
     if not sides:
-        return None
-    start_of_grid, end_of_left = min(sides)
-    # The grid can be indented in its column. Text further left is in the left one.
+        # Parts of a note always follow other text of their line.
+        alone = {
+            round(line["x0"])
+            for line, *more in split
+            if not more and not any(_inside(line, box) for box in grids)
+        }
+        columns = {
+            x0 for x0, count in starts.items() if count >= _MIN_WIDE_LINES
+        } & alone
+        return most_common(
+            Counter(x for x0, _, _, _ in text if (x := round(x0)) in columns)
+        )
+    start_of_grid, end_of_left, top = min(sides)
+    # The grid can be indented in its column. Text further left is in the left one,
+    # but the caption of the grid is not.
     nearest = max(end_of_left, start_of_grid - _MAX_GRID_INDENT)
-    return min(
-        (x0 for x0, _, _, _ in text if nearest < x0 <= start_of_grid),
-        default=start_of_grid,
-    )
+    indents = [x0 for x0, _, _, _ in text if nearest < x0 <= start_of_grid]
+    captions = [
+        line["x0"]
+        for line in lines
+        if end_of_left < line["x0"] <= start_of_grid
+        and 0 <= top - line["bottom"] <= _MAX_CAPTION_GAP
+        and TABLE_CAPTION.fullmatch(line["text"])
+    ]
+    return min(indents + captions, default=start_of_grid)
 
 
 def _same_column(a: Box, b: Box) -> bool:
@@ -516,6 +553,33 @@ def _continued_table(
     return min(own, lowest, key=lambda item: item[0][1])[1]
 
 
+def _table_in_left_column(
+    box: Box,
+    header: list[str | None],
+    found: list[tuple[Box, Box, PaperTable]],
+    unread: list[Box],
+    previous: list[tuple[Box, PaperTable]],
+) -> tuple[Box, PaperTable] | None:
+    """Return the last table left of this grid if it starts here with this header.
+
+    A caption in ``unread``, which has no grid, can name a later table.
+    """
+    left = [
+        (side, table) for side, _, table in found if table.number and side[2] <= box[0]
+    ]
+    if not left:
+        return None
+    side, table = max(left, key=lambda item: item[0][3])
+    # A part of a table of the previous page is no start.
+    if (
+        table.rows[0] != header
+        or any(table.number == other.number for _, other in previous)
+        or any(line[0] < box[0] and line[1] >= side[3] for line in unread)
+    ):
+        return None
+    return side, table
+
+
 def _captioned_tables(
     page: Page,
     lines: list[dict[str, Any]],
@@ -526,19 +590,25 @@ def _captioned_tables(
 
     ``previous`` holds the tables that may continue here, with their caption boxes.
     """
-    found = _page_tables(page, lines, previous, known)
+    found, unread = _page_tables(page, lines, previous, known)
     for box, area, table in found:
         if table.number:
             yield box, area, table
             continue
-        # A captionless table is a continuation only when its top row repeats
-        # a header from the previous page. Other tables require their own caption.
+        # A captionless table is a continuation only when its top row repeats a
+        # header from the previous page or from the last table of the left column.
+        # Other tables require their own caption.
         header = table.rows[0]
         paired = any(
             not other.number and other.rows[0] == header and not _same_column(box, side)
             for side, _, other in found
         )
         original = _continued_table(box, header, previous, paired=paired)
+        beside = _table_in_left_column(box, header, found, unread, previous)
+        # When both have the header, the one beside goes on if its column cut it.
+        cut = (1 - _CONTINUATION_PAGE_FRACTION) * page.height
+        if beside and (original is None or beside[0][3] > cut):
+            original = beside[1]
         if original:
             yield (
                 box,
@@ -549,11 +619,32 @@ def _captioned_tables(
 
 def _marked(caption: re.Match[str]) -> bool:
     # TABLE_CAPTION allows only a "(continued)" mark in brackets after the number.
-    return caption.string[caption.end(1) :].lstrip().startswith("(")
+    return caption.string[caption.end(1) :].lstrip().startswith("(") or bool(
+        _CONTINUED_MARK.search(caption[2] or "")
+    )
 
 
-def _continues(grid: Table, header: list[str | None] | None, *, marked: bool) -> bool:
-    if header is None or len(header) != len(grid.columns):
+def _title(caption: str) -> str:
+    return text_key(_CONTINUED_WORD.sub("", _CONTINUED_MARK.sub("", caption)))
+
+
+def _restarts(grid: Table, match: re.Match[str], original: PaperTable) -> bool:
+    """Return whether a caption gives the number of ``original`` to a new table.
+
+    A chapter or an appendix can start its table numbers again. A part of the same
+    table says so, repeats the header or the caption, or has only the number.
+    """
+    title = _title(match[2] or "")
+    return (
+        bool(title)
+        and title != _title(original.caption)
+        and not _marked(match)
+        and _table_grid(grid, "", "", "").rows[0] != original.rows[0]
+    )
+
+
+def _continues(grid: Table, header: list[str | None], *, marked: bool) -> bool:
+    if len(header) != len(grid.columns):
         return False
     return marked or _table_grid(grid, "", "", "").rows[0] == header
 
@@ -576,12 +667,15 @@ def _page_tables(
     lines: list[dict[str, Any]],
     previous: list[tuple[Box, PaperTable]],
     known: Iterable[str],
-) -> list[tuple[Box, Box, PaperTable]]:
-    """Read captioned grids, and captionless ones at the page top with no number."""
+) -> tuple[list[tuple[Box, Box, PaperTable]], list[Box]]:
+    """Read captioned grids, and captionless ones at the page top with no number.
+
+    Also return the boxes of the captions that have no grid.
+    """
     found: list[tuple[Box, Box, PaperTable]] = []
     # Finding grids is slow, so skip a page that names no table anywhere.
     if not previous and not any(_TABLE_LABEL.search(line["text"]) for line in lines):
-        return found
+        return found, []
     lines = [part for line in lines for part in _split_line(line)]
     grids = sorted(page.find_tables(), key=lambda value: value.bbox[1])
     gutter = _gutter(page, lines, [grid.bbox for grid in grids])
@@ -592,14 +686,15 @@ def _page_tables(
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
-    continuing = {table.number: table.rows[0] for _, table in previous}
+    continuing = {table.number: table for _, table in previous}
     # Captioned grids of this page by number, to join a table that goes on in the
     # other column. The part on the right can stand higher and so be read first.
     parts: dict[str, list[tuple[Box, list[str | None], bool]]] = defaultdict(list)
 
     def goes_on(grid: Table, match: re.Match[str]) -> bool:
         number, marked = match[1], _marked(match)
-        if _continues(grid, continuing.get(number), marked=marked):
+        original = continuing.get(number)
+        if original and _continues(grid, original.rows[0], marked=marked):
             return True
         # Two grids of one column with one number are not parts of one table.
         return not any(
@@ -622,20 +717,24 @@ def _page_tables(
         # the header. A third grid with the number of a table that starts on this
         # page and has two parts is an error, so it stays a match.
         beside = earlier[-1][3] if earlier else page.bbox[1]
-        matches = [
+        above = [
             (line, match)
             for line, match in captions
             if line not in claimed
-            and not (
+            and previous_bottom <= line["top"] < top
+            and top - line["bottom"] <= _MAX_CAPTION_GAP
+            and line["x0"] < right
+            and line["x1"] > left
+        ]
+        matches = [
+            (line, match)
+            for line, match in above
+            if not (
                 line["top"] < beside
                 and match[1] in numbers
                 and (match[1] in continuing or len(parts[match[1]]) < _MAX_PAGE_PARTS)
                 and not goes_on(grid, match)
             )
-            and previous_bottom <= line["top"] < top
-            and top - line["bottom"] <= _MAX_CAPTION_GAP
-            and line["x0"] < right
-            and line["x1"] > left
         ]
         earlier.append(grid.bbox)
         area = grid.bbox
@@ -643,16 +742,16 @@ def _page_tables(
             line, match = matches[-1]
             number, caption = match[1], match[2] or ""
             if (
-                number in numbers
-                and number not in continuing
-                and not goes_on(grid, match)
+                _restarts(grid, match, continuing[number])
+                if number in continuing
+                else number in numbers and not goes_on(grid, match)
             ):
                 msg = f"PDF에 표 {number} 번호가 중복됩니다."
                 raise ValueError(msg)
             claimed.append(line)
             area = (left, line["top"], right, bottom)
             numbers.add(number)
-        elif previous and top < page.height * _CONTINUATION_PAGE_FRACTION:
+        elif not above and top < page.height * _CONTINUATION_PAGE_FRACTION:
             number = caption = ""
         else:
             continue
@@ -662,7 +761,7 @@ def _page_tables(
         found.append((grid.bbox, area, table))
         if matches:
             parts[number].append((grid.bbox, table.rows[0], _marked(match)))
-    return found
+    return found, [_box(line) for line, _ in captions if line not in claimed]
 
 
 def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
