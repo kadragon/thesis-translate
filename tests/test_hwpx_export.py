@@ -744,6 +744,13 @@ def _column_text(x: int, tops: range) -> str:
             id="caption-level-with-body-text-on-the-right",
         ),
         pytest.param(
+            _caption(50, 190, "Table 1")
+            + _boxed_grid(50, 200, 290, 400, "a b c d")
+            + _column_text(310, range(160, 420, 15)),
+            {"1": ""},
+            id="bare-number-level-with-body-text",
+        ),
+        pytest.param(
             _column_text(50, range(160, 420, 15))
             + _caption(310, 190, "Table 1. Right")
             + _boxed_grid(310, 200, 550, 400, "a b c d"),

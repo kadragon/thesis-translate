@@ -564,11 +564,14 @@ def _page_tables(
 ) -> list[tuple[Box, Box, PaperTable]]:
     """Read captioned grids, and captionless ones at the page top with no number."""
     found: list[tuple[Box, Box, PaperTable]] = []
-    lines = [part for line in lines for part in _split_line(line)]
+    # Finding grids is slow, so skip a page that cannot hold a caption anywhere.
     if not previous and not any(
-        TABLE_CAPTION.fullmatch(line["text"]) for line in lines
+        TABLE_CAPTION.fullmatch(part["text"])
+        for line in lines
+        for part in _split_line(line, every=True)
     ):
         return found
+    lines = [part for line in lines for part in _split_line(line)]
     grids = sorted(page.find_tables(), key=lambda value: value.bbox[1])
     gutter = _gutter(page, lines, [grid.bbox for grid in grids])
     lines = [part for line in lines for part in _split_line(line, gutter)]
