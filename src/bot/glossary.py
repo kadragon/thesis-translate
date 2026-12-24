@@ -313,11 +313,3 @@ def handle_glossary_messages(
     except (OSError, ValueError):
         logger.exception("용어집 읽기 실패: %s", glossary.path)
         return [READ_FAILED]
-
-
-def handle_glossary_text(
-    text: str, glossary: Glossary, bot_username: str | None = None
-) -> str | None:
-    """Single-string form of ``handle_glossary_messages`` (joined chunks)."""
-    replies = handle_glossary_messages(text, glossary, bot_username)
-    return None if replies is None else "\n".join(replies)
