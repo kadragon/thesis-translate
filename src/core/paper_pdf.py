@@ -480,7 +480,7 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
     if (start := most_common(starts)) is not None:
         return start
     sides = [
-        (box[0], max(ends))
+        (box[0], max(ends), box[1])
         for box in grids
         if low < box[0] < high
         and (ends := [other[2] for other in grids if other[2] <= box[0]])
@@ -494,13 +494,19 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
         return most_common(
             Counter(x for x0, _, _, _ in text if (x := round(x0)) in columns)
         )
-    start_of_grid, end_of_left = min(sides)
-    # The grid can be indented in its column. Text further left is in the left one.
+    start_of_grid, end_of_left, top = min(sides)
+    # The grid can be indented in its column. Text further left is in the left one,
+    # but the caption of the grid is not.
     nearest = max(end_of_left, start_of_grid - _MAX_GRID_INDENT)
-    return min(
-        (x0 for x0, _, _, _ in text if nearest < x0 <= start_of_grid),
-        default=start_of_grid,
-    )
+    indents = [x0 for x0, _, _, _ in text if nearest < x0 <= start_of_grid]
+    captions = [
+        line["x0"]
+        for line in lines
+        if end_of_left < line["x0"] <= start_of_grid
+        and 0 <= top - line["bottom"] <= _MAX_CAPTION_GAP
+        and TABLE_CAPTION.fullmatch(line["text"])
+    ]
+    return min(indents + captions, default=start_of_grid)
 
 
 def _same_column(a: Box, b: Box) -> bool:

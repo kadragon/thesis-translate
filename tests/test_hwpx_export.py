@@ -874,6 +874,15 @@ _TWO_TABLES = (
         ),
         pytest.param(
             _caption(50, 190, "Table 1. Left")
+            + _boxed_grid(50, 200, 290, 500, "a b c d")
+            + _caption(310, 290, "Table 2. Right")
+            + _boxed_grid(340, 300, 550, 500, "e f g h")
+            + _caption(310, 515, "Note. Right only"),
+            {"1": "", "2": "Right only"},
+            id="below-a-far-indented-table",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Left")
             + _boxed_grid(50, 200, 190, 500, "a b c d")
             + _caption(50, 515, "Note. * p < .05")
             + _caption(200, 515, "** p < .01")
