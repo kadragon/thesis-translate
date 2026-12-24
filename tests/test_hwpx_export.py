@@ -782,6 +782,75 @@ def test_reads_captions_that_share_a_line_with_the_other_column(
     assert {number: table.caption for number, table in tables.items()} == captions
 
 
+_TWO_TABLES = (
+    _caption(50, 190, "Table 1. Left")
+    + _boxed_grid(50, 200, 290, 500, "a b c d")
+    + _caption(310, 290, "Table 2. Right")
+    + _boxed_grid(310, 300, 550, 500, "e f g h")
+)
+
+
+@pytest.mark.parametrize(
+    ("stream", "notes"),
+    [
+        pytest.param(
+            _TWO_TABLES + _caption(310, 515, "Note. Right only"),
+            {"1": "", "2": "Right only"},
+            id="right",
+        ),
+        pytest.param(
+            _TWO_TABLES + _caption(50, 515, "Note. Left only"),
+            {"1": "Left only", "2": ""},
+            id="left",
+        ),
+        pytest.param(
+            _TWO_TABLES
+            + _caption(50, 515, "Note. Left one")
+            + _caption(310, 515, "Note. Right one")
+            + _caption(50, 529, "goes on")
+            + _caption(310, 529, "goes on too"),
+            {"1": "Left one goes on", "2": "Right one goes on too"},
+            id="both-on-one-line",
+        ),
+        pytest.param(
+            _TWO_TABLES
+            + _caption(50, 515, "Note. One note that runs across both columns of the")
+            + _caption(340, 515, "whole page"),
+            dict.fromkeys(
+                "12", "One note that runs across both columns of the whole page"
+            ),
+            id="across-both-columns",
+        ),
+        pytest.param(
+            _caption(50, 190, "Table 1. Wide")
+            + _boxed_grid(50, 200, 550, 400, "a b c d")
+            + _caption(50, 415, "Note. Left one")
+            + _caption(50, 429, "goes on")
+            + _column_text(50, range(460, 700, 14))
+            + _column_text(310, range(415, 700, 14)),
+            {"1": "Left one goes on"},
+            id="below-a-table-across-both-columns",
+        ),
+        pytest.param(
+            _caption(200, 190, "Table 1. Narrow")
+            + _boxed_grid(200, 200, 400, 400, "a b c d")
+            + _caption(50, 415, "Note. At the margin"),
+            {"1": "At the margin"},
+            id="at-the-margin-of-a-page-with-one-column",
+        ),
+    ],
+)
+def test_reads_a_note_only_from_the_column_of_the_table(
+    tmp_path: Path, stream: str, notes: dict[str, str]
+):
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, stream)
+
+    tables = read_paper_pdf(pdf).tables
+
+    assert {number: table.note for number, table in tables.items()} == notes
+
+
 _LEFT = _caption(50, 490, "Table 1. Left") + _boxed_grid(50, 500, 290, 800, "H I a b")
 _RIGHT = _caption(310, 590, "Table 2. Right")
 

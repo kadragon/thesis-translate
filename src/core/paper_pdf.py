@@ -341,8 +341,23 @@ def _table_grid(table: Table, number: str, caption: str, note: str) -> PaperTabl
     return PaperTable(number, caption, rows, note, widths, tuple(spans))
 
 
-def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
-    below = [line for line in lines if line["top"] >= bottom]
+def _in_column(line: dict[str, Any], box: Box, gutter: float | None) -> bool:
+    """Return whether the line reaches the column, or the two columns, of the box."""
+    if gutter is None:
+        return True
+    edge = gutter - _GUTTER_SLACK
+    left, _, right, _ = _box(line)
+    if box[0] < edge:
+        return box[2] > gutter + _GUTTER_SLACK or left < edge
+    return right > gutter
+
+
+def _table_note(lines: list[dict[str, Any]], box: Box, gutter: float | None) -> str:
+    below = [
+        line
+        for line in lines
+        if line["top"] >= box[3] and _in_column(line, box, gutter)
+    ]
     if not below or not (note := TABLE_NOTE.fullmatch(below[0]["text"])):
         return ""
     first, *rest = below
@@ -350,6 +365,8 @@ def _table_note(lines: list[dict[str, Any]], bottom: float) -> str:
     last = first
     line_height = first["bottom"] - first["top"]
     for line in rest:
+        if gutter is not None and line["x0"] >= first["x1"]:
+            continue  # the other column, below a table that spans both
         if (
             is_reference_heading(line["text"])
             or TABLE_CAPTION.fullmatch(line["text"])
@@ -585,7 +602,9 @@ def _page_tables(
             number = caption = ""
         else:
             continue
-        table = _table_grid(grid, number, caption, _table_note(lines, bottom))
+        table = _table_grid(
+            grid, number, caption, _table_note(lines, grid.bbox, gutter)
+        )
         found.append((grid.bbox, area, table))
     return found
 
