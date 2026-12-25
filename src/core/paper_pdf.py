@@ -16,7 +16,7 @@ from pdfplumber.utils import extract_text, objects_to_bbox
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator
+    from collections.abc import Collection, Iterable, Iterator
     from pathlib import Path
 
     from pdfplumber.page import Page
@@ -91,6 +91,7 @@ _FIGURE_CAPTION = re.compile(
 )
 _HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
 _HEADING_TAGS = {"H1": 1, "H2": 2, "H3": 3}
+_BLOCK_TAGS = {"P", "LI", *_HEADING_TAGS}
 _PAGE_MARKER = re.compile(r"^p\.\d+$")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
 _REFERENCE_START = re.compile(
@@ -890,21 +891,32 @@ class _Block(NamedTuple):
     heading: bool
 
 
+def _holds(node: dict[str, Any], kinds: Collection[str]) -> bool:
+    return any(child["type"] in kinds for child in _nodes(node.get("children", [])))
+
+
 def _tagged_nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     """Yield headings, paragraphs and list items, each content once."""
     for node in tree:
         kind, children = node["type"], node.get("children", [])
-        # Some producers put a whole list in one paragraph.
-        parts = {"P": {"LI", *_HEADING_TAGS}, "LI": _HEADING_TAGS}.get(kind)
-        if kind in _HEADING_TAGS:
+        if kind not in _BLOCK_TAGS:
+            yield from _tagged_nodes(children)
+        elif kind in _HEADING_TAGS or not _holds(
+            node, _BLOCK_TAGS if kind == "P" else _HEADING_TAGS
+        ):
             yield node
-        elif parts is None:
-            yield from _tagged_nodes(children)
-        elif any(child["type"] in parts for child in _nodes(children)):
-            yield {**node, "children": []}
-            yield from _tagged_nodes(children)
         else:
-            yield node
+            # Some producers put a whole list in one paragraph. Keep the text beside it.
+            loose = {**node, "children": []}
+            for child in children:
+                if child["type"] in _BLOCK_TAGS or _holds(child, _BLOCK_TAGS):
+                    yield loose
+                    inner = child["type"] if child["type"] in _BLOCK_TAGS else "P"
+                    yield from _tagged_nodes([{**child, "type": inner}])
+                    loose = {"type": "P", "children": []}
+                else:
+                    loose["children"].append(child)
+            yield loose
 
 
 def _tag_columns(
@@ -981,6 +993,40 @@ def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Bloc
     return blocks
 
 
+def _references_in_tag_order(
+    tagged: list[_Block], start_page: int, end_page: int | None
+) -> list[_Block] | None:
+    """Return the tagged bibliography, which can go on in a higher second column.
+
+    Return ``None`` when the tags lack the start or the end that the lines show.
+    """
+    heading = max(
+        (
+            index
+            for index, block in enumerate(tagged)
+            if block.position[0] == start_page and is_reference_heading(block.text)
+        ),
+        default=None,
+    )
+    if heading is None:
+        return None
+    # The tree can also hold front matter, captions and running titles after the
+    # bibliography: skip earlier content, except a column to the right.
+    start, left, _, _ = tagged[heading]
+    blocks = [
+        block
+        for block in tagged[heading + 1 :]
+        if block.position > start
+        or (block.position[0] == start_page and block.left > left)
+    ]
+    end = next(
+        (i for i, block in enumerate(blocks) if follows_references(block.text)), None
+    )
+    if end_page is not None and (end is None or blocks[end].position[0] != end_page):
+        return None
+    return blocks[:end]
+
+
 def _reference_list(
     pdf: pdfplumber.PDF,
     lines_by_page: list[list[dict[str, Any]]],
@@ -1030,27 +1076,9 @@ def _reference_list(
     def in_span(position: tuple[int, float]) -> bool:
         return position > start and (end is None or position < end)
 
-    # The tag tree keeps the order of columns, which positions do not.
-    heading = max(
-        (i for i, block in enumerate(tagged) if is_reference_heading(block.text)),
-        default=None,
-    )
-    if heading is None:
+    blocks = _references_in_tag_order(tagged, start[0], end and end[0])
+    if blocks is None:
         blocks = [block for block in tagged if in_span(block.position)]
-    else:
-        # It can also hold front matter, captions and running titles after the
-        # bibliography: skip earlier content, except a column to the right.
-        (page, top), left, _, _ = tagged[heading]
-        last_page = end[0] if end else len(pdf.pages)
-        following = [
-            block
-            for block in tagged[heading + 1 :]
-            if page <= block.position[0] <= last_page
-            and (block.position > (page, top) or block.left > left)
-        ]
-        blocks = list(
-            takewhile(lambda block: not follows_references(block.text), following)
-        )
     tagged_entries = entries(block.text for block in blocks if not block.heading)
     if tagged_entries:
         return [_join_reference(text) for text in tagged_entries]

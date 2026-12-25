@@ -751,6 +751,71 @@ def test_reads_references_tagged_as_a_list_inside_a_paragraph(tmp_path: Path):
     ]
 
 
+def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (54, 660, "2. B. Second (2002): 2."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K [9 0 R 10 0 R] >>",
+            "<< /S /Span /P 8 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /L /P 8 0 R /K 11 0 R >>",
+            "<< /S /LI /P 10 0 R /Pg 4 0 R /K 2 >>",
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First (2001): 1."),
+        text_key("2. B. Second (2002): 2."),
+    ]
+
+
+def test_references_end_at_a_heading_without_a_tag(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (54, 640, "Appendix"),
+            (54, 620, "Text of the appendix."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 3 >>",
+        ),
+    )
+
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key("1. A. First (2001): 1.")
+
+
+def test_references_do_not_start_at_a_tagged_contents_entry(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page((54, 700, "References"), (54, 660, "Text of the article.")),
+        _tagged_page((54, 700, "References"), (54, 680, "1. A. First (2001): 1.")),
+        structure=(
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
+            "<< /S /P /P 8 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 1 >>",
+        ),
+    )
+
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key("1. A. First (2001): 1.")
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.
