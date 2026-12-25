@@ -692,6 +692,212 @@ def test_reads_headings_and_references_from_the_structure_tree(tmp_path: Path):
     )
 
 
+def _tagged_page(*lines: tuple[int, int, str]) -> str:
+    return "".join(
+        f"/Span << /MCID {mcid} >> BDC BT /F1 10 Tf {x} {y} Td ({text}) Tj ET EMC\n"
+        for mcid, (x, y, text) in enumerate(lines)
+    )
+
+
+@pytest.mark.parametrize("end_tag", ["/Pg 6 0 R /K 8", ""])
+def test_reads_references_tagged_as_a_list_inside_a_paragraph(
+    tmp_path: Path, end_tag: str
+):
+    pdf = tmp_path / "paper.pdf"
+    # The second column starts above the heading, so only the tag tree has the order.
+    # The tree also holds a caption of page 1 and a running title after the heading.
+    _pages_pdf(
+        pdf,
+        _tagged_page((54, 700, "Table 1. Scores")),
+        _tagged_page(
+            (54, 300, "References"),
+            (54, 280, "1."),
+            (70, 280, "A. First, Left Column 1 (2001): 1."),
+            (54, 100, "2."),
+            (70, 100, "B. Second, Both"),
+            (320, 740, "Columns 2 (2002): 2."),
+            (320, 720, "3."),
+            (336, 720, "C. Third, Right Column 3 (2003): 3."),
+            (320, 250, "Supporting Information"),
+            (320, 230, "Additional files are online."),
+            (54, 760, "Running title"),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot "
+            "/K [9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R] >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K [16 0 R 17 0 R] >>",
+            "<< /S /P /P 8 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 10 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 18 0 R >>",
+            f"<< /S /H2 /P 8 0 R {end_tag} >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 9 >>",
+            "<< /S /L /P 10 0 R /K 19 0 R >>",
+            "<< /S /L /P 10 0 R /K 20 0 R >>",
+            "<< /S /L /P 13 0 R /K 21 0 R >>",
+            "<< /S /LI /P 16 0 R /K [22 0 R 23 0 R] >>",
+            "<< /S /LI /P 17 0 R /K [24 0 R 25 0 R] >>",
+            "<< /S /LI /P 18 0 R /K [26 0 R 27 0 R] >>",
+            "<< /S /Lbl /P 19 0 R /Pg 6 0 R /K 1 >>",
+            "<< /S /LBody /P 19 0 R /Pg 6 0 R /K 2 >>",
+            "<< /S /Lbl /P 20 0 R /Pg 6 0 R /K 3 >>",
+            "<< /S /LBody /P 20 0 R /Pg 6 0 R /K [4 5] >>",
+            "<< /S /Lbl /P 21 0 R /Pg 6 0 R /K 6 >>",
+            "<< /S /LBody /P 21 0 R /Pg 6 0 R /K 7 >>",
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First, Left Column 1 (2001): 1."),
+        text_key("2. B. Second, Both Columns 2 (2002): 2."),
+        text_key("3. C. Third, Right Column 3 (2003): 3."),
+    ]
+
+
+def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (54, 660, "2. B. Second (2002): 2."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K [9 0 R 10 0 R] >>",
+            "<< /S /Span /P 8 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /L /P 8 0 R /K 11 0 R >>",
+            "<< /S /LI /P 10 0 R /Pg 4 0 R /K 2 >>",
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First (2001): 1."),
+        text_key("2. B. Second (2002): 2."),
+    ]
+
+
+@pytest.mark.parametrize("heading", [54, 270], ids=["left", "center"])
+def test_reads_both_columns_between_headings_across_them(tmp_path: Path, heading: int):
+    pdf = tmp_path / "paper.pdf"
+    entries = [f"{n}. A. Author, A Title of Work (200{n}): {n}." for n in range(1, 6)]
+    places = [(54, 680), (54, 660), (320, 680), (320, 660), (320, 640)]
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (heading, 700, "References"),
+            *((x, y, text) for (x, y), text in zip(places, entries, strict=True)),
+            (270, 600, "Appendix"),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            *(f"<< /S /P /P 6 0 R /Pg 4 0 R /K {n} >>" for n in range(1, 6)),
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key(entry) for entry in entries
+    ]
+
+
+def test_running_title_on_a_one_column_page_is_not_a_reference(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    body = "Some text of the article body."
+    _pages_pdf(
+        pdf,
+        _tagged_page(*((x, y, body) for x in (54, 320) for y in (700, 680, 660))),
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (320, 740, "Running title of the bibliography"),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 1 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 2 >>",
+        ),
+    )
+
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key("1. A. First (2001): 1.")
+
+
+def test_caption_beside_the_references_is_not_part_of_them(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (320, 680, "Figure 2. Scores"),
+            (54, 660, "2. B. Second (2002): 2."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R 10 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 2 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 3 >>",
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First (2001): 1."),
+        text_key("2. B. Second (2002): 2."),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("indent", "end"),
+    [(54, 54), (54, 270), (120, 54)],
+    ids=["left", "center", "indent"],
+)
+def test_references_end_at_a_heading_without_a_tag(
+    tmp_path: Path, indent: int, end: int
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (54, 700, "References"),
+            (indent, 680, "1. A. First (2001): 1."),
+            (end, 640, "Appendix"),
+            (54, 620, "Text of the appendix."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 3 >>",
+        ),
+    )
+
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key("1. A. First (2001): 1.")
+
+
+def test_references_do_not_start_at_a_tagged_contents_entry(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page((54, 700, "References"), (54, 660, "Text of the article.")),
+        _tagged_page((54, 700, "References"), (54, 680, "1. A. First (2001): 1.")),
+        structure=(
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
+            "<< /S /P /P 8 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 1 >>",
+        ),
+    )
+
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key("1. A. First (2001): 1.")
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.
