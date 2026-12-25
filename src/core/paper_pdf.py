@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import re
 import unicodedata
 from collections import Counter, defaultdict
@@ -887,7 +888,6 @@ def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
 class _Block(NamedTuple):
     position: tuple[int, float]  # page number and top
     left: float
-    right: float
     text: str
     heading: bool
 
@@ -988,28 +988,29 @@ def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Bloc
         level = _HEADING_TAGS.get(node["type"])
         if level:
             headings[text_key(text)] = level
-        left, top, right, _ = objects_to_bbox(columns[0])
+        left, top, _, _ = objects_to_bbox(columns[0])
         position = (columns[0][0]["page_number"], top)
-        blocks.append(_Block(position, left, right, text, level is not None))
+        blocks.append(_Block(position, left, text, level is not None))
     return blocks
 
 
-def _precedes(block: _Block, end: _Block) -> bool:
-    """Compare two blocks in reading order, column by column."""
-    if block.position[0] != end.position[0]:
-        return block.position < end.position
-    if block.right <= end.left:
-        return True
-    return block.left < end.right and block.position < end.position
-
-
 def _references_in_tag_order(
-    tagged: list[_Block], start: _Block, end: _Block | None
+    tagged: list[_Block],
+    start: _Block,
+    end: _Block | None,
+    second_columns: dict[int, float],
 ) -> list[_Block] | None:
     """Return the tagged bibliography, which can go on in a higher second column.
 
-    ``start`` and ``end`` are lines. Return ``None`` when the start has no tag.
+    ``start`` and ``end`` are lines, and ``second_columns`` tells from where on a
+    two-column page text is in the second one. Return ``None`` when the start has
+    no tag.
     """
+
+    def order(block: _Block) -> tuple[int, bool, float]:
+        page, top = block.position
+        return page, block.left >= second_columns.get(page, math.inf), top
+
     index = max(
         (
             i
@@ -1022,14 +1023,9 @@ def _references_in_tag_order(
     if index is None:
         return None
     # The tree can also hold front matter, captions and running titles after the
-    # bibliography: skip earlier content, except a column to the right.
-    heading = tagged[index]
-    blocks = [
-        block
-        for block in tagged[index + 1 :]
-        if block.position > heading.position
-        or (block.position[0] == heading.position[0] and block.left > heading.left)
-    ]
+    # bibliography.
+    heading = order(tagged[index])
+    blocks = [block for block in tagged[index + 1 :] if order(block) > heading]
     # A table or figure can stand beside the references, so its caption ends them only
     # on the page where the lines end.
     end_page = end.position[0] if end else None
@@ -1042,11 +1038,10 @@ def _references_in_tag_order(
         ),
         len(blocks),
     )
-    tagged_end = stop < len(blocks) and blocks[stop].position[0] == end_page
-    blocks = blocks[:stop]
-    if end and not tagged_end:
-        blocks = [block for block in blocks if _precedes(block, end)]
-    return blocks
+    if end and (stop == len(blocks) or blocks[stop].position[0] != end_page):
+        # The end has no tag.
+        blocks = [block for block in blocks[:stop] if order(block) < order(end)]
+    return [block for block in blocks[:stop] if not follows_references(block.text)]
 
 
 def _reference_list(
@@ -1058,7 +1053,7 @@ def _reference_list(
     # Use the last References heading so a table-of-contents entry does not
     # start the bibliography at the beginning of the article.
     flat = [
-        _Block((number, line["top"]), line["x0"], line["x1"], line["text"], False)
+        _Block((number, line["top"]), line["x0"], line["text"], False)
         for number, lines in enumerate(lines_by_page, 1)
         for line in lines
     ]
@@ -1107,7 +1102,15 @@ def _reference_list(
             and (end is None or block.position < end.position)
         ]
 
-    blocks = _references_in_tag_order(tagged, start, end)
+    second_columns = {
+        number: page.bbox[0] + _GUTTER_BAND[0] * (page.bbox[2] - page.bbox[0])
+        for number, (page, lines) in enumerate(
+            zip(pdf.pages, lines_by_page, strict=True), 1
+        )
+        if number in {start.position[0], end and end.position[0]}
+        and _gutter(page, lines, []) is not None
+    }
+    blocks = _references_in_tag_order(tagged, start, end, second_columns)
     if blocks is None:
         blocks = between(tagged)
     tagged_entries = entries(block.text for block in blocks if not block.heading)

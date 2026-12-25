@@ -779,7 +779,7 @@ def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
     ]
 
 
-def test_caption_beside_the_references_does_not_end_them(tmp_path: Path):
+def test_caption_beside_the_references_is_not_part_of_them(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(
         pdf,
@@ -798,19 +798,27 @@ def test_caption_beside_the_references_does_not_end_them(tmp_path: Path):
         ),
     )
 
-    references = [text_key(entry) for entry in read_paper_pdf(pdf).references]
-    assert references[0] == text_key("1. A. First (2001): 1.")
-    assert references[-1] == text_key("2. B. Second (2002): 2.")
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First (2001): 1."),
+        text_key("2. B. Second (2002): 2."),
+    ]
 
 
-def test_references_end_at_a_heading_without_a_tag(tmp_path: Path):
+@pytest.mark.parametrize(
+    ("indent", "end"),
+    [(54, 54), (54, 270), (120, 54)],
+    ids=["left", "center", "indent"],
+)
+def test_references_end_at_a_heading_without_a_tag(
+    tmp_path: Path, indent: int, end: int
+):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(
         pdf,
         _tagged_page(
             (54, 700, "References"),
-            (54, 680, "1. A. First (2001): 1."),
-            (54, 640, "Appendix"),
+            (indent, 680, "1. A. First (2001): 1."),
+            (end, 640, "Appendix"),
             (54, 620, "Text of the appendix."),
         ),
         structure=(
