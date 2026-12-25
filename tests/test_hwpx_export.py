@@ -813,6 +813,29 @@ def test_reads_tagged_text_from_the_page_its_reference_names(tmp_path: Path):
     ]
 
 
+def test_reads_references_tagged_as_list_item_without_a_role_map(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1."),
+            (70, 680, "A. First (2001): 1."),
+            (320, 680, "Text of the article."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+            "<< /S /H1 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /ListItem /P 6 0 R /K [9 0 R 10 0 R] >>",
+            "<< /S /ListLabel /P 8 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /ListBody /P 8 0 R /Pg 4 0 R /K 2 >>",
+        ),
+    )
+
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key("1. A. First (2001): 1.")
+
+
 def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(

@@ -94,6 +94,7 @@ _FIGURE_CAPTION = re.compile(
 _HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
 _HEADING_TAGS = {"H1": 1, "H2": 2, "H3": 3}
 _BLOCK_TAGS = {"P", "LI", *_HEADING_TAGS}
+_TAG_NAMES = {"ListItem": "LI"}  # some publishers give no role map for these
 _PAGE_MARKER = re.compile(r"^p\.\d+$")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
 _REFERENCE_START = re.compile(
@@ -913,7 +914,7 @@ def _structure(pdf: pdfplumber.PDF) -> list[dict[str, Any]]:
                 # A tag is always a reference, so ``seen`` ends every loop.
                 kind = literal_name(kid["S"])
                 child: dict[str, Any] = {
-                    "type": literal_name(roles.get(kind, kind)),
+                    "type": literal_name(roles.get(kind, _TAG_NAMES.get(kind, kind))),
                     "content": [],
                     "children": [],
                 }
