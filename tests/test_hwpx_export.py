@@ -980,6 +980,152 @@ def test_references_do_not_start_at_a_tagged_contents_entry(tmp_path: Path):
     assert text_key(reference) == text_key("1. A. First (2001): 1.")
 
 
+def _references(path: Path, *pages: str, structure: tuple[str, ...] = ()) -> list[str]:
+    pdf = path / "paper.pdf"
+    _pages_pdf(pdf, *pages, structure=structure)
+    return [text_key(entry) for entry in read_paper_pdf(pdf).references]
+
+
+def test_finds_a_references_heading_level_with_the_other_column(tmp_path: Path):
+    entries = [f"{n}. A. Author, A Title (200{n}): {n}." for n in range(1, 7)]
+    places = [(54, 380), (54, 360), (320, 420), (320, 400), (320, 380), (320, 360)]
+
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 420, "Text of the article."),
+            (54, 400, "References"),
+            *((x, y, text) for (x, y), text in zip(places, entries, strict=True)),
+        ),
+    )
+
+    assert references == [text_key(entry) for entry in entries]
+
+
+@pytest.mark.parametrize("tagged", [True, False])
+def test_text_above_a_heading_across_both_columns_is_not_a_reference(
+    tmp_path: Path, *, tagged: bool
+):
+    # Only the entries are tagged, or nothing is.
+    structure = (
+        "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R 10 0 R] >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K 3 >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K 5 >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K 6 >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K 7 >>",
+    )
+
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 500, "Left text of the article."),
+            (320, 540, "Right text of the article."),
+            (320, 520, "More right text."),
+            (320, 500, "Last right text."),
+            (54, 440, "References"),
+            (54, 420, "1. A. First (2001): 1."),
+            (320, 420, "2. B. Second (2002): 2."),
+            (320, 400, "3. C. Third (2003): 3."),
+        ),
+        structure=structure if tagged else (),
+    )
+
+    assert references == [
+        text_key("1. A. First (2001): 1."),
+        text_key("2. B. Second (2002): 2."),
+        text_key("3. C. Third (2003): 3."),
+    ]
+
+
+def test_reads_references_across_the_page_below_two_columns(tmp_path: Path):
+    entry = "1. First, A. A long title that runs across the middle of the whole page."
+
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            *((x, y, "Text of the article.") for x in (54, 320) for y in (500, 480)),
+            (320, 460, "Last right text."),
+            (54, 300, "References"),
+            (54, 280, entry),
+        ),
+    )
+
+    assert references == [text_key(entry)]
+
+
+def test_reads_references_on_a_page_with_three_columns(tmp_path: Path):
+    body = "Text of the article body."
+
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            *((50, y, body) for y in (500, 480, 460, 440)),
+            *((225, y, body) for y in (500, 480)),
+            (225, 460, "References"),
+            (225, 440, "1. A. First (2001): 1."),
+            (225, 420, "2. B. Second (2002): 2."),
+            (400, 500, "3. C. Third (2003): 3."),
+            (400, 480, "4. D. Fourth (2004): 4."),
+            (400, 460, "5. E. Fifth (2005): 5."),
+        ),
+    )
+
+    assert references == [
+        text_key("1. A. First (2001): 1."),
+        text_key("2. B. Second (2002): 2."),
+        text_key("3. C. Third (2003): 3."),
+        text_key("4. D. Fourth (2004): 4."),
+        text_key("5. E. Fifth (2005): 5."),
+    ]
+
+
+def test_numbered_references_start_only_at_the_next_number(tmp_path: Path):
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. First, A. A title in a journal."),
+            (54, 660, "Hepatol. 18, 493 (2021)."),
+            (54, 640, "2. Second, B. A title and its pages,"),
+            (54, 620, "385. Journal (2022)."),
+        ),
+    )
+
+    assert references == [
+        text_key("1. First, A. A title in a journal. Hepatol. 18, 493 (2021)."),
+        text_key("2. Second, B. A title and its pages, 385. Journal (2022)."),
+    ]
+
+
+def test_splits_references_whose_year_has_no_full_stop(tmp_path: Path):
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "Abduo J, Lyons K (2012) First title."),
+            (54, 660, "J Dent 1:2."),
+            (54, 640, "Ahlers M (2009) Second title."),
+        ),
+    )
+
+    assert references == [
+        text_key("Abduo J, Lyons K (2012) First title. J Dent 1:2."),
+        text_key("Ahlers M (2009) Second title."),
+    ]
+
+
+def test_reads_words_and_a_spaced_heading_without_space_characters(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    heading = "[" + " -200 ".join(f"({letter})" for letter in "REFERENCES") + "] TJ"
+    _one_page_pdf(
+        pdf,
+        f"BT /F1 10 Tf 54 700 Td {heading} ET\n"
+        "BT /F1 10 Tf 54 680 Td [(1.) -200 (First,) -200 (A.) -200 (Title.)] TJ ET\n",
+    )
+
+    assert read_paper_pdf(pdf).references == ["1. First, A. Title."]
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.
