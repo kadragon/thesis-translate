@@ -788,6 +788,31 @@ def test_reads_references_tagged_as_a_list_inside_a_paragraph(
     ]
 
 
+def test_reads_tagged_text_from_the_page_its_reference_names(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    # The last tag starts on page 1, but its content is on page 2.
+    _pages_pdf(
+        pdf,
+        _tagged_page((54, 720, "Title"), (54, 700, "Text."), (54, 680, "More text.")),
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (54, 660, "2. B. Second (2002): 2."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 1 >>",
+            "<< /S /P /P 8 0 R /Pg 4 0 R /K << /Type /MCR /Pg 6 0 R /MCID 2 >> >>",
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First (2001): 1."),
+        text_key("2. B. Second (2002): 2."),
+    ]
+
+
 def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(

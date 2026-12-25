@@ -884,12 +884,16 @@ def _structure(pdf: pdfplumber.PDF) -> list[dict[str, Any]]:
     """Return the tags that hold marked content, as a tree.
 
     ``pdf.structure_tree`` also copies the layout attributes of each tag, which fails
-    when they point back into the file.
+    when they point back into the file, and it drops the page that a reference to
+    marked content names.
     """
     root = resolve1(pdf.doc.catalog.get("StructTreeRoot")) or {}
     roles = resolve1(root.get("RoleMap")) or {}
     pages = {page.page_obj.pageid: page.page_number for page in pdf.pages}
     seen: set[int] = set()
+
+    def page_of(obj: dict[str, Any]) -> int | None:
+        return pages.get(getattr(obj.get("Pg"), "objid", None))
 
     def read(parent: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
         kids = resolve1(parent.get("K"))
@@ -900,23 +904,24 @@ def _structure(pdf: pdfplumber.PDF) -> list[dict[str, Any]]:
                 seen.add(ref.objid)
             kid = resolve1(ref)
             if isinstance(kid, int):
-                node["mcids"].append(kid)
+                node["content"].append((page_of(parent), kid))
             elif isinstance(kid, dict) and "MCID" in kid:
-                node["mcids"].append(kid["MCID"])
+                # Text that goes on over a page break names its own page.
+                page = page_of(kid) or page_of(parent)
+                node["content"].append((page, kid["MCID"]))
             elif isinstance(ref, PDFObjRef) and isinstance(kid, dict) and "S" in kid:
                 # A tag is always a reference, so ``seen`` ends every loop.
                 kind = literal_name(kid["S"])
                 child: dict[str, Any] = {
                     "type": literal_name(roles.get(kind, kind)),
-                    "page_number": pages.get(getattr(kid.get("Pg"), "objid", None)),
-                    "mcids": [],
+                    "content": [],
                     "children": [],
                 }
-                if read(kid, child)["mcids"] or child["children"]:
+                if read(kid, child)["content"] or child["children"]:
                     node["children"].append(child)
         return node
 
-    tree: list[dict[str, Any]] = read(root, {"mcids": [], "children": []})["children"]
+    tree: list[dict[str, Any]] = read(root, {"content": [], "children": []})["children"]
     return tree
 
 
@@ -955,28 +960,17 @@ def _tagged_nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
                     yield loose
                     inner = child["type"] if child["type"] in _BLOCK_TAGS else "P"
                     yield from _tagged_nodes([{**child, "type": inner}])
-                    loose = {"type": "P", "children": []}
+                    loose = {"type": "P", "content": [], "children": []}
                 else:
                     loose["children"].append(child)
             yield loose
 
 
 def _tag_columns(
-    node: dict[str, Any],
-    chars: dict[tuple[int, int], list[dict[str, Any]]],
-    page_by_id: dict[int, int],
+    node: dict[str, Any], chars: dict[tuple[int, int], list[dict[str, Any]]]
 ) -> list[list[dict[str, Any]]]:
     """Return the characters of a tag, split where its text goes on in a column."""
-    content = set()
-    for span in _nodes([node]):
-        page = span.get("page_number")
-        for mcid in span.get("mcids", []):
-            # Some producers declare the start page on a paragraph whose marked
-            # content continues on the next page. Use the actual page only when
-            # that content ID is unique in the PDF.
-            actual = page if (page, mcid) in chars else page_by_id.get(mcid)
-            if actual is not None:
-                content.add((actual, mcid))
+    content = {key for span in _nodes([node]) for key in span["content"]} & chars.keys()
     columns: list[list[dict[str, Any]]] = []
     top = right = 0.0
     # The IDs follow the text, also where a link or a hyphen has its own tag.
@@ -1015,12 +1009,10 @@ def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Bloc
         for char in page.chars:
             if (mcid := char.get("mcid")) is not None:
                 chars[page.page_number, mcid].append(char)
-    counts = Counter(mcid for _, mcid in chars)
-    page_by_id = {mcid: num for num, mcid in chars if counts[mcid] == 1}
 
     blocks = []
     for node in _tagged_nodes(tree):
-        columns = _tag_columns(node, chars, page_by_id)
+        columns = _tag_columns(node, chars)
         text = "\n".join(extract_text(column) for column in columns).strip()
         if not text:
             continue
