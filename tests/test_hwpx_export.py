@@ -1228,6 +1228,58 @@ def test_repeated_header_rows_are_dropped_from_the_next_part(
 
 
 @pytest.mark.parametrize(
+    ("first_page", "part"),
+    [
+        pytest.param(
+            _caption(50, 90, "Table 1. Top")
+            + _boxed_grid(50, 100, 545, 300, "H I a b")
+            + _caption(50, 490, "Table 2. Last")
+            + _boxed_grid(50, 500, 545, 800, "J K e f"),
+            _boxed_grid(50, 40, 545, 140, "H I x y"),
+            id="one-column",
+        ),
+        pytest.param(
+            # Table 2 also goes on in the right column, where table 1 is not.
+            _caption(50, 90, "Table 1. Top")
+            + _boxed_grid(50, 100, 290, 300, "H I a b")
+            + _caption(50, 490, "Table 2. Last")
+            + _boxed_grid(50, 500, 290, 800, "J K e f")
+            + _caption(310, 30, r"Table 2 \(continued\)")
+            + _boxed_grid(310, 40, 550, 140, "J K g h"),
+            _boxed_grid(50, 40, 290, 140, "H I x y"),
+            id="next-table-goes-on-in-the-other-column",
+        ),
+    ],
+)
+def test_untitled_grid_does_not_join_a_table_that_ended(
+    tmp_path: Path, first_page: str, part: str
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(pdf, first_page, part)
+
+    paper = read_paper_pdf(pdf)
+
+    assert paper.tables["1"].rows == [["H", "I"], ["a", "b"]]
+    # The grid is in no table, so its text must stay in the paper.
+    assert list(paper.table_boxes) == [1]
+
+
+def test_captioned_part_joins_a_table_that_stands_above_another(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _caption(50, 90, "Table 1. Top")
+        + _boxed_grid(50, 100, 545, 300, "H I a b")
+        + _caption(50, 490, "Table 2. Last")
+        + _boxed_grid(50, 500, 545, 800, "J K e f"),
+        _caption(50, 30, r"Table 1 \(continued\)")
+        + _boxed_grid(50, 40, 545, 140, "H I x y"),
+    )
+
+    assert read_paper_pdf(pdf).tables["1"].rows[-1] == ["x", "y"]
+
+
+@pytest.mark.parametrize(
     "caption",
     [
         "Table 1. Appendix",

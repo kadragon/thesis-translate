@@ -7,7 +7,7 @@ import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
 from itertools import pairwise, takewhile
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
@@ -138,6 +138,14 @@ class PaperTable:
     note: str = ""
     widths: tuple[float, ...] = ()
     spans: tuple[tuple[int, int, int, int], ...] = ()
+
+
+class _Previous(NamedTuple):
+    """The last part of a table on the previous page, with its caption."""
+
+    area: Box
+    table: PaperTable
+    ended: bool  # above another table, so only a caption can continue it
 
 
 @dataclass
@@ -524,21 +532,38 @@ def _same_column(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2]
 
 
+def _ended(number: str, area: Box, found: list[tuple[Box, Box, PaperTable]]) -> bool:
+    """Return whether a table ended above the next table of its column.
+
+    A table that the page break cut can stand directly above a table set at the
+    page bottom. With more space between them, it had room to go on and did not.
+    """
+    gaps = [
+        other[1] - area[3]
+        for _, other, table in found
+        if table.number != number and _same_column(other, area) and other[1] >= area[3]
+    ]
+    return min(gaps, default=0) > _PAGE_BREAK_SLACK
+
+
 def _continued_table(
     box: Box,
     header: list[str | None],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
     *,
     paired: bool,
 ) -> PaperTable | None:
     """Return the table of the previous page whose header this grid repeats.
 
-    When several have that header, the one that ends lowest continues, unless
-    another stands beside it in this grid's own column. That one continues when
-    the page break cut both: they end close together, or ``paired`` says that both
-    columns go on with this header. Otherwise the table that starts first does.
+    A table that ended above another one does not continue. When several others have
+    that header, the one that ends lowest continues, unless another stands beside it
+    in this grid's own column. That one continues when the page break cut both: they
+    end close together, or ``paired`` says that both columns go on with this header.
+    Otherwise the table that starts first does.
     """
-    matches = [item for item in previous if item[1].rows[0] == header]
+    matches = [
+        item for item in previous if item[1].rows[0] == header and not item.ended
+    ]
     if not matches:
         return None
     lowest = max(matches, key=lambda item: item[0][3])
@@ -558,7 +583,7 @@ def _table_in_left_column(
     header: list[str | None],
     found: list[tuple[Box, Box, PaperTable]],
     unread: list[Box],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
 ) -> tuple[Box, PaperTable] | None:
     """Return the last table left of this grid if it starts here with this header.
 
@@ -573,7 +598,7 @@ def _table_in_left_column(
     # A part of a table of the previous page is no start.
     if (
         table.rows[0] != header
-        or any(table.number == other.number for _, other in previous)
+        or any(table.number == other.number for _, other, _ in previous)
         or any(line[0] < box[0] and line[1] >= side[3] for line in unread)
     ):
         return None
@@ -583,7 +608,7 @@ def _table_in_left_column(
 def _captioned_tables(
     page: Page,
     lines: list[dict[str, Any]],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
     known: Iterable[str],
 ) -> Iterator[tuple[Box, Box, PaperTable]]:
     """Yield the page's tables as grid box, box with the caption, and table.
@@ -668,7 +693,7 @@ def _reading_order(
 def _page_tables(
     page: Page,
     lines: list[dict[str, Any]],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
     known: Iterable[str],
 ) -> tuple[list[tuple[Box, Box, PaperTable]], list[Box]]:
     """Read captioned grids, and captionless ones at the page top with no number.
@@ -689,7 +714,7 @@ def _page_tables(
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
-    continuing = {table.number: table for _, table in previous}
+    continuing = {table.number: table for _, table, _ in previous}
     # Captioned grids of this page by number, to join a table that goes on in the
     # other column. The part on the right can stand higher and so be read first.
     parts: dict[str, list[tuple[Box, PaperTable, bool]]] = defaultdict(list)
@@ -719,7 +744,8 @@ def _page_tables(
             and (
                 table.number == original.number
                 if table.number
-                else _continued_table(box, table.rows[0], previous, paired=False)
+                else original is not None
+                and _continued_table(box, table.rows[0], previous, paired=False)
                 is original
             )
             for box, _, table in found
@@ -952,7 +978,7 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
         raise ValueError(msg)
     paper = PaperPDF(_cover_bibliography(pdf))
     lines_by_page = [page.extract_text_lines() for page in pdf.pages]
-    previous: list[tuple[Box, PaperTable]] = []
+    previous: list[_Previous] = []
     for page, lines in zip(pdf.pages, lines_by_page, strict=True):
         found = _reading_order(
             list(_captioned_tables(page, lines, previous, paper.tables))
@@ -968,7 +994,10 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
                 paper.tables[table.number] = table
         # Only the last part of a table can continue on the next page.
         areas = {table.number: area for _, area, table in found}
-        previous = [(area, paper.tables[number]) for number, area in areas.items()]
+        previous = [
+            _Previous(area, paper.tables[number], _ended(number, area, found))
+            for number, area in areas.items()
+        ]
         for line in lines:
             text = line["text"]
             if (
