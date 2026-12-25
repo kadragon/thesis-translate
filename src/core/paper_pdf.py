@@ -12,7 +12,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
-from pdfminer.pdftypes import resolve1
+from pdfminer.pdfinterp import PDFPageInterpreter
+from pdfminer.pdftypes import PDFObjRef, resolve1
+from pdfminer.psparser import literal_name
+from pdfplumber.page import PDFPageAggregatorWithMarkedContent
 from pdfplumber.utils import extract_text, objects_to_bbox
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
@@ -20,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
     from pathlib import Path
 
+    from pdfminer.psparser import PSLiteral
     from pdfplumber.page import Page
     from pdfplumber.table import Table
 
@@ -40,6 +44,9 @@ _MIN_LINE_FRACTION = 0.15  # of the page width; parts of table notes are narrowe
 _GRID_WEIGHT = 2  # lines of text that a grid across the page middle counts for
 _MAX_GRID_INDENT = 30
 _MAX_PAGE_PARTS = 2  # one part of a table in each column
+_LINE_SLACK = 2  # lines side by side start about this close together
+_SECTION_GAP = 40  # beside a heading across both columns, from line to line
+_WORD_GAP = 0.13  # of the text size; some PDFs have no space characters
 
 TABLE_CAPTION = re.compile(
     r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*|(?-i:[IVXLC]+))"
@@ -93,11 +100,15 @@ _FIGURE_CAPTION = re.compile(
 _HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
 _HEADING_TAGS = {"H1": 1, "H2": 2, "H3": 3}
 _BLOCK_TAGS = {"P", "LI", *_HEADING_TAGS}
+_TAG_NAMES = {"ListItem": "LI"}  # some publishers give no role map for these
 _PAGE_MARKER = re.compile(r"^p\.\d+$")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
 _REFERENCE_START = re.compile(
-    r"^\[\d+\]|^\d+\.\s|^.{1,150}?\((?:\d{4}[a-z]?|n\.d\.|s\.f\.)\)\."
+    r"^\[\d+\]|^\d+\.\s|^.{1,150}?\((?:\d{4}[a-z]?|n\.d\.|s\.f\.)\)(?:\.|\s+[^\W\d_])"
 )
+_FIRST_NUMBER = re.compile(r"^(?:\[1\]|1\.\s)")
+_ENTRY_NUMBER = re.compile(r"^\[?(\d+)(?:\]|\.\s)")
+_MAX_NUMBER_STEP = 3  # a number can be lost, but a larger step is a page or a volume
 _DOI = re.compile(r"\b10\.\d{4,9}/[^\s<>\"'\u200b]+", re.IGNORECASE)
 _LICENSE = re.compile(
     r"(?:\b(?:CC|Creative Commons)\s+(?:BY(?:[- ](?:NC|ND|SA))*|0)\s*\)?\s*"
@@ -879,6 +890,84 @@ def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
     )
 
 
+class _NestedContent(PDFPageAggregatorWithMarkedContent):
+    """Give text after a span, such as a tab, the ID of the content around it.
+
+    pdfplumber forgets that ID when marked content without an ID starts inside. The
+    span itself keeps no ID: it can hold spaces that only let a URL break.
+    """
+
+    def __init__(self, page: Page) -> None:
+        pdf = page.pdf
+        super().__init__(pdf.rsrcmgr, page.page_number, pdf.laparams)
+        self._around: list[int | None] = []
+
+    def begin_tag(self, tag: PSLiteral, props: Any = None) -> None:
+        around = self.cur_mcid
+        super().begin_tag(tag, props)
+        # Content with its own ID ends the text of the content around it.
+        self._around.append(around if self.cur_mcid is None else None)
+
+    def end_tag(self) -> None:
+        super().end_tag()
+        self.cur_mcid = self._around.pop() if self._around else None
+
+
+def _read_layout(page: Page) -> None:
+    """Read the page as ``page.layout`` does on first use, with ``_NestedContent``."""
+    device = _NestedContent(page)
+    try:
+        PDFPageInterpreter(page.pdf.rsrcmgr, device).process_page(page.page_obj)
+    except Exception as error:
+        raise PdfminerException(error) from error
+    page._layout = device.get_result()
+
+
+def _structure(pdf: pdfplumber.PDF) -> list[dict[str, Any]]:
+    """Return the tags that hold marked content, as a tree.
+
+    ``pdf.structure_tree`` also copies the layout attributes of each tag, which fails
+    when they point back into the file, and it drops the page that a reference to
+    marked content names.
+    """
+    root = resolve1(pdf.doc.catalog.get("StructTreeRoot")) or {}
+    roles = resolve1(root.get("RoleMap")) or {}
+    pages = {page.page_obj.pageid: page.page_number for page in pdf.pages}
+    seen: set[int] = set()
+
+    def page_of(obj: dict[str, Any]) -> int | None:
+        return pages.get(getattr(obj.get("Pg"), "objid", None))
+
+    def read(parent: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
+        kids = resolve1(parent.get("K"))
+        for ref in kids if isinstance(kids, list) else [parent.get("K")]:
+            if isinstance(ref, PDFObjRef):
+                if ref.objid in seen:
+                    continue
+                seen.add(ref.objid)
+            kid = resolve1(ref)
+            if isinstance(kid, int):
+                node["content"].append((page_of(parent), kid))
+            elif isinstance(kid, dict) and "MCID" in kid:
+                # Text that goes on over a page break names its own page.
+                page = page_of(kid) or page_of(parent)
+                node["content"].append((page, kid["MCID"]))
+            elif isinstance(ref, PDFObjRef) and isinstance(kid, dict) and "S" in kid:
+                # A tag is always a reference, so ``seen`` ends every loop.
+                kind = literal_name(kid["S"])
+                child: dict[str, Any] = {
+                    "type": literal_name(roles.get(kind, _TAG_NAMES.get(kind, kind))),
+                    "content": [],
+                    "children": [],
+                }
+                if read(kid, child)["content"] or child["children"]:
+                    node["children"].append(child)
+        return node
+
+    tree: list[dict[str, Any]] = read(root, {"content": [], "children": []})["children"]
+    return tree
+
+
 def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     for node in tree:
         yield node
@@ -888,6 +977,7 @@ def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
 class _Block(NamedTuple):
     position: tuple[int, float]  # page number and top
     left: float
+    right: float
     text: str
     heading: bool
 
@@ -914,28 +1004,17 @@ def _tagged_nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
                     yield loose
                     inner = child["type"] if child["type"] in _BLOCK_TAGS else "P"
                     yield from _tagged_nodes([{**child, "type": inner}])
-                    loose = {"type": "P", "children": []}
+                    loose = {"type": "P", "content": [], "children": []}
                 else:
                     loose["children"].append(child)
             yield loose
 
 
 def _tag_columns(
-    node: dict[str, Any],
-    chars: dict[tuple[int, int], list[dict[str, Any]]],
-    page_by_id: dict[int, int],
+    node: dict[str, Any], chars: dict[tuple[int, int], list[dict[str, Any]]]
 ) -> list[list[dict[str, Any]]]:
     """Return the characters of a tag, split where its text goes on in a column."""
-    content = set()
-    for span in _nodes([node]):
-        page = span.get("page_number")
-        for mcid in span.get("mcids", []):
-            # Some producers declare the start page on a paragraph whose marked
-            # content continues on the next page. Use the actual page only when
-            # that content ID is unique in the PDF.
-            actual = page if (page, mcid) in chars else page_by_id.get(mcid)
-            if actual is not None:
-                content.add((actual, mcid))
+    content = {key for span in _nodes([node]) for key in span["content"]} & chars.keys()
     columns: list[list[dict[str, Any]]] = []
     top = right = 0.0
     # The IDs follow the text, also where a link or a hyphen has its own tag.
@@ -950,15 +1029,123 @@ def _tag_columns(
     return columns
 
 
+def _later_columns(page: Page, lines: list[dict[str, Any]]) -> list[float]:
+    """Return from where on text is in the second and in the third column."""
+    gutter = _gutter(page, lines, [])
+    if gutter is None:
+        return []
+    middle = (page.bbox[0] + page.bbox[2]) / 2
+    parts = [part for line in lines for part in _split_line(line, every=True)]
+    starts = Counter(round(part["x0"]) for part in parts)
+    if gutter < middle - _GUTTER_SLACK:
+        # The columns of a page with three are equally wide.
+        first = max(starts, key=lambda x: (x < gutter, starts[x]))
+        third = 2 * gutter - first
+        near = (n for x, n in starts.items() if abs(x - third) < _GUTTER_SLACK)
+        if sum(near) >= _MIN_COLUMN_LINES:
+            # A number hangs to the left of the text of its entry.
+            return [gutter - 2 * _GUTTER_SLACK, third - 2 * _GUTTER_SLACK]
+    # A heading across both columns starts left of the middle, and the second column
+    # does not. The first column can end right of the middle.
+    second = min(
+        (x for x in starts if middle - _GUTTER_SLACK <= x <= gutter), default=middle
+    )
+    return [max(middle, second) - _GUTTER_SLACK]
+
+
+def _reading_position(
+    block: _Block, later_columns: dict[int, list[float]]
+) -> tuple[int, int, float]:
+    page, top = block.position
+    return page, sum(block.left >= x for x in later_columns.get(page, [])), top
+
+
+def _column_blocks(
+    pages: list[Page],
+    lines_by_page: list[list[dict[str, Any]]],
+    later_columns: dict[int, list[float]],
+) -> list[_Block]:
+    """Return the lines from the last References heading on, in reading order.
+
+    Add the columns of each page read to ``later_columns``.
+    """
+    blocks: list[_Block] = []
+    for page, lines in zip(reversed(pages), reversed(lines_by_page), strict=True):
+        parts = lines
+        later_columns[page.page_number] = _later_columns(page, lines)
+        for start in later_columns[page.page_number]:
+            parts = [
+                part
+                for line in parts
+                for part in _split_line(line, start + _GUTTER_SLACK)
+            ]
+        found = []
+        for part in parts:
+            text = part["text"]
+            # Do not take the letters of a widely spaced heading for words.
+            if not is_reference_heading(text) and not follows_references(text):
+                text = extract_text(part["chars"], x_tolerance_ratio=_WORD_GAP)
+            position = (page.page_number, part["top"])
+            text = " ".join(text.split())
+            found.append(_Block(position, part["x0"], part["x1"], text, heading=False))
+        found.sort(key=lambda block: _reading_position(block, later_columns))
+        blocks = found + blocks
+        for index in reversed(range(len(found))):
+            if is_reference_heading(found[index].text):
+                return blocks[index:]
+    return []
+
+
+def _heads_both_columns(
+    heading: _Block, lines: list[_Block], later_columns: dict[int, list[float]]
+) -> bool:
+    """Tell whether a heading in the first column stands above both columns.
+
+    Then the second column makes room for it, or the text below runs across.
+    """
+    page, top = heading.position
+    second = min(later_columns[page], default=math.inf)
+    if heading.left >= second:
+        return False
+    on_page = [line for line in lines if line.position[0] == page]
+    below_heading = (line for line in on_page if line.position > heading.position)
+    following = next((line for line in below_heading if line.left < second), heading)
+    if following.right > second + 2 * _GUTTER_SLACK:
+        return True
+    tops = [line.position[1] for line in on_page if line.left >= second]
+    above = max((y for y in tops if y < top - _LINE_SLACK), default=None)
+    below = min((y for y in tops if y >= top - _LINE_SLACK), default=None)
+    return (
+        above is not None
+        and below is not None
+        and below - above > _SECTION_GAP > below - top
+    )
+
+
 def _join_reference(text: str) -> str:
     text = re.sub(r"(https?://\S*)\n(?=\S)", r"\1", text)
     return " ".join(text.split())
 
 
-def _flat_references(lines: Iterable[str]) -> list[str]:
+def _flat_references(lines: list[str]) -> list[str]:
+    numbered = any(_FIRST_NUMBER.match(line) for line in lines)
     entries: list[list[str]] = []
-    for line in lines:
-        if not entries or _REFERENCE_START.match(line):
+    matches = [_ENTRY_NUMBER.match(line) for line in lines]
+    numbers = [int(match[1]) if match else 0 for match in matches]
+    last = 0
+    for index, line in enumerate(lines):
+        if numbered:
+            # A line in a numbered list can also start with a page or end with a year.
+            number = numbers[index]
+            starts = 0 < number - last <= _MAX_NUMBER_STEP
+            if starts and number > last + 1:
+                # No number is lost when the next one still comes before the others.
+                following = (n for n in numbers[index:] if n in (last + 1, number + 1))
+                starts = next(following, None) != last + 1
+            last = number if starts else last
+        else:
+            starts = _REFERENCE_START.match(line) is not None
+        if starts or not entries:
             entries.append([line])
         else:
             entries[-1].append(line)
@@ -966,31 +1153,29 @@ def _flat_references(lines: Iterable[str]) -> list[str]:
 
 
 def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Block]:
-    # /K is optional in the structure tree root, but pdfplumber reads it unchecked.
-    root = resolve1(pdf.doc.catalog.get("StructTreeRoot"))
-    tree = pdf.structure_tree if root and "K" in root else []
+    tree = _structure(pdf)
     if not tree:
         return []
     chars: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
     for page in pdf.pages:
         for char in page.chars:
-            if (mcid := char.get("mcid")) is not None:
-                chars[page.page_number, mcid].append(char)
-    counts = Counter(mcid for _, mcid in chars)
-    page_by_id = {mcid: num for num, mcid in chars if counts[mcid] == 1}
+            if char.get("mcid") is not None:
+                chars[page.page_number, char["mcid"]].append(char)
 
     blocks = []
     for node in _tagged_nodes(tree):
-        columns = _tag_columns(node, chars, page_by_id)
-        text = "\n".join(extract_text(column) for column in columns).strip()
+        columns = _tag_columns(node, chars)
+        text = "\n".join(
+            extract_text(column, x_tolerance_ratio=_WORD_GAP) for column in columns
+        ).strip()
         if not text:
             continue
         level = _HEADING_TAGS.get(node["type"])
         if level:
             headings[text_key(text)] = level
-        left, top, _, _ = objects_to_bbox(columns[0])
+        left, top, right, _ = objects_to_bbox(columns[0])
         position = (columns[0][0]["page_number"], top)
-        blocks.append(_Block(position, left, text, level is not None))
+        blocks.append(_Block(position, left, right, text, level is not None))
     return blocks
 
 
@@ -998,18 +1183,17 @@ def _references_in_tag_order(
     tagged: list[_Block],
     start: _Block,
     end: _Block | None,
-    second_columns: dict[int, float],
+    later_columns: dict[int, list[float]],
 ) -> list[_Block] | None:
     """Return the tagged bibliography, which can go on in a higher second column.
 
-    ``start`` and ``end`` are lines, and ``second_columns`` tells from where on a
-    two-column page text is in the second one. Return ``None`` when the start has
+    ``start`` and ``end`` are lines, and ``later_columns`` tells where the columns of
+    a page after the first one start. Return ``None`` when the start has
     no tag.
     """
 
-    def order(block: _Block) -> tuple[int, bool, float]:
-        page, top = block.position
-        return page, block.left >= second_columns.get(page, math.inf), top
+    def order(block: _Block) -> tuple[int, int, float]:
+        return _reading_position(block, later_columns)
 
     index = max(
         (
@@ -1048,48 +1232,64 @@ def _references_in_tag_order(
     return [block for block in blocks[:stop] if not follows_references(block.text)]
 
 
+def _running_text(
+    pages: list[Page], lines_by_page: list[list[dict[str, Any]]]
+) -> set[str]:
+    """Return the text at the page edges that repeats, apart from the page number."""
+    pages_by_text: dict[tuple[str, ...], list[str]] = defaultdict(list)
+    for page, lines in zip(pages, lines_by_page, strict=True):
+        for line in lines:
+            if 0.06 * page.height <= line["top"] and (
+                line["bottom"] <= 0.92 * page.height
+            ):
+                continue
+            text = line["text"]
+            key = text_key(text)
+            pages_by_text[key,].append(key)
+            for number in re.finditer(r"\d+", text):
+                # The printed number goes up with the page, so their distance stays.
+                distance = str(int(number[0]) - page.page_number)
+                around = (
+                    text_key(text[: number.start()]),
+                    text_key(text[number.end() :]),
+                )
+                pages_by_text[*around, distance].append(key)
+    return {
+        key
+        for keys in pages_by_text.values()
+        for key in keys
+        if len(keys) > 1 or key.isdecimal()
+    }
+
+
 def _reference_list(
     pdf: pdfplumber.PDF,
     lines_by_page: list[list[dict[str, Any]]],
     metadata: Bibliography,
     tagged: list[_Block],
 ) -> list[str]:
-    # Use the last References heading so a table-of-contents entry does not
-    # start the bibliography at the beginning of the article.
-    flat = [
-        _Block((number, line["top"]), line["x0"], line["text"], False)
-        for number, lines in enumerate(lines_by_page, 1)
-        for line in lines
-    ]
-    start = next(
-        (line for line in reversed(flat) if is_reference_heading(line.text)), None
-    )
-    if start is None:
-        return []
-
-    end = next(
-        (
-            line
-            for line in flat
-            if line.position > start.position and follows_references(line.text)
-        ),
-        None,
-    )
-
     furniture = {
         text_key(value)
         for value in (metadata.authors, metadata.publication, metadata.url)
         if value
-    }
-    edge_text = Counter(
-        text_key(line["text"])
-        for page, lines in zip(pdf.pages, lines_by_page, strict=True)
-        for line in lines
-        if line["top"] < 0.06 * page.height or line["bottom"] > 0.92 * page.height
-    )
-    furniture.update(
-        key for key, count in edge_text.items() if count > 1 or key.isdecimal()
-    )
+    } | _running_text(pdf.pages, lines_by_page)
+    body_by_page = [
+        [line for line in lines if text_key(line["text"]) not in furniture]
+        for lines in lines_by_page
+    ]
+
+    # Use the last References heading so a table-of-contents entry does not
+    # start the bibliography at the beginning of the article.
+    later_columns: dict[int, list[float]] = {}
+    lines = _column_blocks(pdf.pages, body_by_page, later_columns)
+    if not lines:
+        return []
+    start = lines[0]
+    # The second column holds other text above a heading across both.
+    across = _heads_both_columns(start, lines, later_columns)
+    if across:
+        lines = [line for line in lines if line.position >= start.position]
+    end = next((line for line in lines[1:] if follows_references(line.text)), None)
 
     def entries(texts: Iterable[str]) -> list[str]:
         return [
@@ -1099,34 +1299,36 @@ def _reference_list(
         ]
 
     def between(blocks: list[_Block]) -> list[_Block]:
+        first = _reading_position(start, later_columns)
+        last = _reading_position(end, later_columns) if end else (math.inf,)
+        # The references are in both columns above an end across them.
+        end_across = end and _heads_both_columns(end, lines, later_columns)
         return [
             block
             for block in blocks
-            if block.position > start.position
-            and (end is None or block.position < end.position)
+            if first < _reading_position(block, later_columns)
+            and (not across or block.position > start.position)
+            and (
+                _reading_position(block, later_columns) < last
+                or (end_across and end and block.position < end.position)
+            )
         ]
 
-    # A heading across both columns starts left of the middle, and the second column
-    # does not.
-    second_columns = {}
-    for number in {start.position[0], end.position[0] if end else start.position[0]}:
-        page = pdf.pages[number - 1]
-        if _gutter(page, lines_by_page[number - 1], []) is not None:
-            middle = (page.bbox[0] + page.bbox[2]) / 2
-            second_columns[number] = middle - _GUTTER_SLACK
-    blocks = _references_in_tag_order(tagged, start, end, second_columns)
+    blocks = _references_in_tag_order(tagged, start, end, later_columns)
     if blocks is None:
         blocks = between(tagged)
     tagged_entries = entries(block.text for block in blocks if not block.heading)
     if tagged_entries:
         return [_join_reference(text) for text in tagged_entries]
-    return _flat_references(entries(line.text for line in between(flat)))
+    return _flat_references(entries(line.text for line in between(lines)))
 
 
 def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
     if not pdf.pages:
         msg = "PDF에 페이지가 없습니다."
         raise ValueError(msg)
+    for page in pdf.pages:
+        _read_layout(page)
     paper = PaperPDF(_cover_bibliography(pdf))
     lines_by_page = [page.extract_text_lines() for page in pdf.pages]
     previous: list[_Previous] = []
