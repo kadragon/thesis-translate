@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
+from pdfminer.pdftypes import resolve1
 from pdfplumber.utils import extract_text, objects_to_bbox
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
@@ -917,7 +918,9 @@ def _flat_references(lines: Iterator[str]) -> list[str]:
 def _tagged_content(
     pdf: pdfplumber.PDF, headings: dict[str, int]
 ) -> list[tuple[tuple[int, float], str]]:
-    tree = pdf.structure_tree
+    # /K is optional in the structure tree root, but pdfplumber reads it unchecked.
+    root = resolve1(pdf.doc.catalog.get("StructTreeRoot"))
+    tree = pdf.structure_tree if root and "K" in root else []
     if not tree:
         return []
     chars: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
