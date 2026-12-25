@@ -88,6 +88,7 @@ _BACK_MATTER = re.compile(
     r"^(?:appendix|appendices|ap[eé]ndice|anexo|부록)"
     r"(?:\s+(?-i:[A-Z0-9]{1,4}))?(?:[.:](?:\s+.{1,100})?)?$"
     r"|^(?:about the authors?|author biographies|author note|"
+    r"author contributions|star[+ ]methods|license and terms|"
     r"supplement(?:ary material)?|supporting\s*information|"
     r"acknowledg(?:e)?ments?|data availability(?: statement)?|conflicts? of interest|"
     r"declaration of competing interest|funding)[:.]?$",
@@ -1262,6 +1263,34 @@ def _running_text(
     }
 
 
+def _reference_end(lines: list[_Block]) -> _Block | None:
+    """Find the first section after the bibliography in reading order."""
+    for index, line in enumerate(lines[1:], 1):
+        previous = lines[index - 1]
+        if follows_references(line.text):
+            # The methods page can open with a journal logo and access banner.
+            end = line
+            if line.text.upper() == "STAR+METHODS":
+                for header in reversed(lines[1:index]):
+                    if header.position[0] != line.position[0] or header.text not in {
+                        "ll",
+                        "OPEN ACCESS Article",
+                    }:
+                        break
+                    end = header
+            return end
+        # A translated abstract can start a new page with its own article title.
+        if (
+            line.position[0] != previous.position[0]
+            and not _REFERENCE_START.match(line.text)
+            and index + 1 < len(lines)
+            and lines[index + 1].position[0] == line.position[0]
+            and re.match(r"^Abstract[.:]\s", lines[index + 1].text, re.IGNORECASE)
+        ):
+            return line
+    return None
+
+
 def _reference_list(
     pdf: pdfplumber.PDF,
     lines_by_page: list[list[dict[str, Any]]],
@@ -1289,7 +1318,7 @@ def _reference_list(
     across = _heads_both_columns(start, lines, later_columns)
     if across:
         lines = [line for line in lines if line.position >= start.position]
-    end = next((line for line in lines[1:] if follows_references(line.text)), None)
+    end = _reference_end(lines)
 
     def entries(texts: Iterable[str]) -> list[str]:
         return [
@@ -1318,6 +1347,26 @@ def _reference_list(
     if blocks is None:
         blocks = between(tagged)
     tagged_entries = entries(block.text for block in blocks if not block.heading)
+    if tagged_entries and not any(_REFERENCE_START.match(t) for t in tagged_entries):
+        # Some trees contain only the footer and publisher notes below the
+        # entries. The untagged list can continue on the next page.
+        body = between(lines)
+        notes: dict[int, float] = {}
+        for block in blocks:
+            page, top = block.position
+            notes[page] = min(top - _LINE_SLACK, notes.get(page, math.inf))
+        if (
+            body
+            and body[0].position < min(notes.items())
+            and _REFERENCE_START.match(body[0].text)
+        ):
+            return _flat_references(
+                entries(
+                    line.text
+                    for line in body
+                    if line.position[1] < notes.get(line.position[0], math.inf)
+                )
+            )
     if tagged_entries:
         return [_join_reference(text) for text in tagged_entries]
     return _flat_references(entries(line.text for line in between(lines)))
