@@ -659,17 +659,26 @@ def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
 
 
 def _boxed_grid(x0: int, top: int, x1: int, bottom: int, cells: str) -> str:
-    """Draw a 2x2 grid; ``cells`` is four words, coordinates count from the top."""
+    """Draw a grid with two words of ``cells`` a row, coordinates from the top.
+
+    The word ``-`` in the first column joins the cell with the one above.
+    """
+    words = cells.split()
+    rows = len(words) // 2
     low, high = 842 - bottom, 842 - top
-    middle_x, middle_y = (x0 + x1) // 2, (low + high) // 2
+    middle_x = (x0 + x1) // 2
+    ys = [high - (high - low) * row // rows for row in range(1, rows + 1)]
     stream = (
         f"{x0} {low} {x1 - x0} {high - low} re S\n"
         f"{middle_x} {low} m {middle_x} {high} l S\n"
-        f"{x0} {middle_y} m {x1} {middle_y} l S\n"
     )
-    spots = [(x, y) for y in (middle_y, low) for x in (x0, middle_x)]
-    for (x, y), word in zip(spots, cells.split(), strict=True):
-        stream += f"BT /F1 10 Tf {x + 10} {y + 10} Td ({word}) Tj ET\n"
+    for row, y in enumerate(ys[:-1]):
+        left = middle_x if words[2 * row + 2] == "-" else x0
+        stream += f"{left} {y} m {x1} {y} l S\n"
+    spots = [(x, y) for y in ys for x in (x0, middle_x)]
+    for (x, y), word in zip(spots, words, strict=True):
+        if word != "-":
+            stream += f"BT /F1 10 Tf {x + 10} {y + 10} Td ({word}) Tj ET\n"
     return stream
 
 
@@ -1161,6 +1170,61 @@ def test_continues_tables_from_a_page_with_two_columns(
         number: [" ".join(map(str, row)) for row in table.rows]
         for number, table in tables.items()
     } == rows
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "rows", "spans"),
+    [
+        pytest.param(
+            "Group Score Name Mean a b",
+            "Group Score Name Mean c d",
+            ["Group Score", "Name Mean", "a b", "c d"],
+            (),
+            id="two-rows",
+        ),
+        pytest.param(
+            "Group Score - Mean a b",
+            "Group Score - Mean c d",
+            ["Group Score", "None Mean", "a b", "c d"],
+            ((0, 0, 1, 0),),
+            id="cell-merged-downward",
+        ),
+        pytest.param(
+            # The merged cell reaches a row of the part, so no row can go.
+            "Group Score - Mean a b",
+            "Group Score - Other c d",
+            ["Group Score", "None Mean", "a b", "Group Score", "None Other", "c d"],
+            ((0, 0, 1, 0), (3, 0, 4, 0)),
+            id="merged-cell-over-another-row",
+        ),
+        pytest.param(
+            "H I a b",
+            "H I a b",
+            ["H I", "a b", "a b"],
+            (),
+            id="only-row-of-the-part-is-the-same",
+        ),
+    ],
+)
+def test_repeated_header_rows_are_dropped_from_the_next_part(
+    tmp_path: Path,
+    first: str,
+    second: str,
+    rows: list[str],
+    spans: tuple[tuple[int, int, int, int], ...],
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _caption(50, 490, "Table 1. Wide") + _boxed_grid(50, 500, 545, 800, first),
+        _caption(50, 30, r"Table 1 \(continued\)")
+        + _boxed_grid(50, 40, 545, 190, second),
+    )
+
+    table = read_paper_pdf(pdf).tables["1"]
+
+    assert [" ".join(map(str, row)) for row in table.rows] == rows
+    assert table.spans == spans
 
 
 @pytest.mark.parametrize(

@@ -6,7 +6,7 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
-from itertools import pairwise
+from itertools import pairwise, takewhile
 from typing import TYPE_CHECKING, Any
 
 import pdfplumber
@@ -786,14 +786,24 @@ def _page_tables(
     return found, [_box(line) for line, _ in captions if line not in claimed]
 
 
+def _repeated_rows(original: PaperTable, continuation: PaperTable) -> int:
+    """Count the rows at the top of a part that repeat the header of the table."""
+    pairs = zip(original.rows, continuation.rows, strict=False)
+    count = sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], pairs))
+    # A part has a row of its own below a header of several rows.
+    if count > 1 and count == len(continuation.rows):
+        count -= 1
+    # A merged cell goes as a whole or not at all.
+    while any(first < count <= last for first, _, last, _ in continuation.spans):
+        count -= 1
+    return count
+
+
 def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
     if len(original.rows[0]) != len(continuation.rows[0]):
         msg = f"표 {original.number}의 이어지는 쪽에서 열 수가 바뀌었습니다."
         raise ValueError(msg)
-    header_repeats = original.rows[0] == continuation.rows[0] and not any(
-        first == 0 and last > 0 for first, _, last, _ in continuation.spans
-    )
-    skip = int(header_repeats)
+    skip = _repeated_rows(original, continuation)
     shift = len(original.rows) - skip
     spans = tuple(
         (first + shift, left, last + shift, right)
