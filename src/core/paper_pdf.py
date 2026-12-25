@@ -90,7 +90,8 @@ _BACK_MATTER = re.compile(
     r"|^(?:about the authors?|author biographies|author note|"
     r"supplement(?:ary material)?|supporting\s*information|"
     r"acknowledg(?:e)?ments?|data availability(?: statement)?|conflicts? of interest|"
-    r"declaration of competing interest|funding)[:.]?$",
+    r"declaration of competing interest|funding)[:.]?$"
+    r"|^(?:(?-i:A)uthor contributions|(?-i:L)icense and terms|STAR[+ ]methods):?$",
     re.IGNORECASE,
 )
 _FIGURE_CAPTION = re.compile(
@@ -1222,8 +1223,12 @@ def _references_in_tag_order(
         ),
         len(blocks),
     )
-    if end and (stop == len(blocks) or blocks[stop].position[0] != end_page):
-        # The end has no tag. It can stand below both columns.
+    if end and (
+        stop == len(blocks)
+        or blocks[stop].position[0] != end_page
+        or not follows_references(end.text)
+    ):
+        # An untagged end or a banner before the tagged heading can span columns.
         blocks = [
             block
             for block in blocks[:stop]
@@ -1262,6 +1267,48 @@ def _running_text(
     }
 
 
+def _reference_end(lines: list[_Block]) -> _Block | None:
+    """Find the first section after the bibliography in reading order."""
+    for index, line in enumerate(lines[1:], 1):
+        if not follows_references(line.text):
+            continue
+        # A journal logo and access banner can open the methods page.
+        end = line
+        if re.fullmatch(r"STAR[+ ]methods:?", line.text, re.IGNORECASE):
+            for header in reversed(lines[1:index]):
+                if header.position[0] != line.position[0] or not re.fullmatch(
+                    r"ll|OPEN ACCESS(?: .+)?", header.text
+                ):
+                    break
+                end = header
+        return end
+    return None
+
+
+def _before_tagged_notes(
+    body: list[_Block], blocks: list[_Block], later_columns: dict[int, list[float]]
+) -> list[_Block]:
+    """Recover entries only when the tags skip every visible reference start."""
+    if not body or not _REFERENCE_START.match(body[0].text):
+        return []
+    # A publisher note in the second column leaves the first column intact.
+    notes: dict[tuple[int, int], float] = {}
+    for block in blocks:
+        page, column, top = _reading_position(block, later_columns)
+        key = page, column
+        notes[key] = min(top - _LINE_SLACK, notes.get(key, math.inf))
+
+    recovered = []
+    for line in body:
+        page, column, top = _reading_position(line, later_columns)
+        if top < notes.get((page, column), math.inf):
+            recovered.append(line)
+        elif _REFERENCE_START.match(line.text):
+            # Entry numbers can stand outside the tags of their entries.
+            return []
+    return recovered
+
+
 def _reference_list(
     pdf: pdfplumber.PDF,
     lines_by_page: list[list[dict[str, Any]]],
@@ -1289,14 +1336,14 @@ def _reference_list(
     across = _heads_both_columns(start, lines, later_columns)
     if across:
         lines = [line for line in lines if line.position >= start.position]
-    end = next((line for line in lines[1:] if follows_references(line.text)), None)
+    end = _reference_end(lines)
 
-    def entries(texts: Iterable[str]) -> list[str]:
-        return [
-            text
-            for text in texts
-            if text_key(text) not in furniture and not is_reference_heading(text)
-        ]
+    def is_entry(block: _Block) -> bool:
+        return (
+            not block.heading
+            and text_key(block.text) not in furniture
+            and not is_reference_heading(block.text)
+        )
 
     def between(blocks: list[_Block]) -> list[_Block]:
         first = _reading_position(start, later_columns)
@@ -1317,10 +1364,16 @@ def _reference_list(
     blocks = _references_in_tag_order(tagged, start, end, later_columns)
     if blocks is None:
         blocks = between(tagged)
-    tagged_entries = entries(block.text for block in blocks if not block.heading)
-    if tagged_entries:
-        return [_join_reference(text) for text in tagged_entries]
-    return _flat_references(entries(line.text for line in between(lines)))
+    blocks = [block for block in blocks if is_entry(block)]
+    if blocks and any(_REFERENCE_START.match(block.text) for block in blocks):
+        return [_join_reference(block.text) for block in blocks]
+
+    body = [line for line in between(lines) if is_entry(line)]
+    if blocks:
+        body = _before_tagged_notes(body, blocks, later_columns)
+        if not body:
+            return [_join_reference(block.text) for block in blocks]
+    return _flat_references([line.text for line in body])
 
 
 def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
