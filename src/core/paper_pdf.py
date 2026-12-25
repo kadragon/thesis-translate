@@ -6,8 +6,8 @@ import re
 import unicodedata
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field, replace
-from itertools import pairwise
-from typing import TYPE_CHECKING, Any
+from itertools import pairwise, takewhile
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
@@ -67,6 +67,8 @@ REFERENCES = re.compile(
     r"^(?:references|bibliography|referencias|bibliograf[ií]a|referências|참고\s*문헌)\s*[:.]?$",
     re.IGNORECASE,
 )
+# A table cell that starts with a number, such as "12", "-.45**" or "< .001".
+_VALUE = re.compile(r"[<>=\u2264\u2265+\u2212\u2013(-]*\s*[.,]?\d")
 ABSTRACT = re.compile(r"^(?:abstract|resumen|resumo|초록|요약)\s*[:.]?$", re.IGNORECASE)
 _MAIN_HEADING = re.compile(
     r"^(?:introduction|introducci[oó]n|conclusions?|conclusi[oó]n(?:es)?|"
@@ -138,6 +140,14 @@ class PaperTable:
     note: str = ""
     widths: tuple[float, ...] = ()
     spans: tuple[tuple[int, int, int, int], ...] = ()
+
+
+class _Previous(NamedTuple):
+    """The last part of a table on the previous page, with its caption."""
+
+    area: Box
+    table: PaperTable
+    ended: bool  # above another table, so only a caption can continue it
 
 
 @dataclass
@@ -524,21 +534,38 @@ def _same_column(a: Box, b: Box) -> bool:
     return a[0] < b[2] and b[0] < a[2]
 
 
+def _ended(number: str, area: Box, found: list[tuple[Box, Box, PaperTable]]) -> bool:
+    """Return whether a table ended above the next table of its column.
+
+    A table that the page break cut can stand directly above a table set at the
+    page bottom. With more space between them, it had room to go on and did not.
+    """
+    gaps = [
+        other[1] - area[3]
+        for _, other, table in found
+        if table.number != number and _same_column(other, area) and other[1] >= area[3]
+    ]
+    return min(gaps, default=0) > _PAGE_BREAK_SLACK
+
+
 def _continued_table(
     box: Box,
     header: list[str | None],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
     *,
     paired: bool,
 ) -> PaperTable | None:
     """Return the table of the previous page whose header this grid repeats.
 
-    When several have that header, the one that ends lowest continues, unless
-    another stands beside it in this grid's own column. That one continues when
-    the page break cut both: they end close together, or ``paired`` says that both
-    columns go on with this header. Otherwise the table that starts first does.
+    A table that ended above another one does not continue. When several others have
+    that header, the one that ends lowest continues, unless another stands beside it
+    in this grid's own column. That one continues when the page break cut both: they
+    end close together, or ``paired`` says that both columns go on with this header.
+    Otherwise the table that starts first does.
     """
-    matches = [item for item in previous if item[1].rows[0] == header]
+    matches = [
+        item for item in previous if item[1].rows[0] == header and not item.ended
+    ]
     if not matches:
         return None
     lowest = max(matches, key=lambda item: item[0][3])
@@ -558,7 +585,7 @@ def _table_in_left_column(
     header: list[str | None],
     found: list[tuple[Box, Box, PaperTable]],
     unread: list[Box],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
 ) -> tuple[Box, PaperTable] | None:
     """Return the last table left of this grid if it starts here with this header.
 
@@ -573,7 +600,7 @@ def _table_in_left_column(
     # A part of a table of the previous page is no start.
     if (
         table.rows[0] != header
-        or any(table.number == other.number for _, other in previous)
+        or any(table.number == other.number for _, other, _ in previous)
         or any(line[0] < box[0] and line[1] >= side[3] for line in unread)
     ):
         return None
@@ -583,7 +610,7 @@ def _table_in_left_column(
 def _captioned_tables(
     page: Page,
     lines: list[dict[str, Any]],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
     known: Iterable[str],
 ) -> Iterator[tuple[Box, Box, PaperTable]]:
     """Yield the page's tables as grid box, box with the caption, and table.
@@ -668,7 +695,7 @@ def _reading_order(
 def _page_tables(
     page: Page,
     lines: list[dict[str, Any]],
-    previous: list[tuple[Box, PaperTable]],
+    previous: list[_Previous],
     known: Iterable[str],
 ) -> tuple[list[tuple[Box, Box, PaperTable]], list[Box]]:
     """Read captioned grids, and captionless ones at the page top with no number.
@@ -689,7 +716,7 @@ def _page_tables(
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
-    continuing = {table.number: table for _, table in previous}
+    continuing = {table.number: table for _, table, _ in previous}
     # Captioned grids of this page by number, to join a table that goes on in the
     # other column. The part on the right can stand higher and so be read first.
     parts: dict[str, list[tuple[Box, PaperTable, bool]]] = defaultdict(list)
@@ -713,17 +740,23 @@ def _page_tables(
             for _, table, other_marked in parts[number]
         )
 
-    def below_part(grid: Table, original: PaperTable) -> bool:
-        return any(
-            _same_column(box, grid.bbox)
-            and (
-                table.number == original.number
+    def read_boxes(number: str) -> list[Box]:
+        original = continuing.get(number)
+        return [
+            box
+            for box, _, table in found
+            if (
+                table.number == number
                 if table.number
-                else _continued_table(box, table.rows[0], previous, paired=False)
+                else original is not None
+                and _continued_table(box, table.rows[0], previous, paired=False)
                 is original
             )
-            for box, _, table in found
-        )
+        ]
+
+    def only_in_column(grid: Table, number: str) -> bool:
+        boxes = read_boxes(number)
+        return bool(boxes) and all(_same_column(box, grid.bbox) for box in boxes)
 
     for grid in grids:
         left, top, right, bottom = grid.bbox
@@ -737,6 +770,7 @@ def _page_tables(
         # on from the previous page or the other column: it says so, or repeats
         # the caption or the header. A third grid with the number of a table that
         # starts on this page and has two parts is an error, so it stays a match.
+        # So does a number that this page has only in this grid's own column.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         above = [
             (line, match)
@@ -755,6 +789,7 @@ def _page_tables(
                 and match[1] in numbers
                 and (match[1] in continuing or len(parts[match[1]]) < _MAX_PAGE_PARTS)
                 and not goes_on(grid, match)
+                and not only_in_column(grid, match[1])
             )
         ]
         earlier.append(grid.bbox)
@@ -764,7 +799,14 @@ def _page_tables(
             number, caption = match[1], match[2] or ""
             original = continuing.get(number)
             if (
-                _restarts(grid, match, original, below_part=below_part(grid, original))
+                _restarts(
+                    grid,
+                    match,
+                    original,
+                    below_part=any(
+                        _same_column(box, grid.bbox) for box in read_boxes(number)
+                    ),
+                )
                 if original
                 else number in numbers and not goes_on(grid, match)
             ):
@@ -786,14 +828,38 @@ def _page_tables(
     return found, [_box(line) for line, _ in captions if line not in claimed]
 
 
+def _repeated_rows(original: PaperTable, continuation: PaperTable) -> int:
+    """Count the rows at the top of a part that repeat the header of the table.
+
+    The first row is a header when it repeats, and so are the rows that its merged
+    cells reach. Another row that repeats can be data when it holds a value.
+    """
+    reach = max(
+        (last for first, _, last, _ in continuation.spans if not first), default=0
+    )
+
+    def repeats(row: int) -> bool:
+        cells = continuation.rows[row]
+        return original.rows[row] == cells and (
+            row <= reach or not any(_VALUE.match(cell or "") for cell in cells)
+        )
+
+    shared = min(len(original.rows), len(continuation.rows))
+    count = sum(1 for _ in takewhile(repeats, range(shared)))
+    # A part has a row of its own below a header of several rows.
+    if count > 1 and count == len(continuation.rows):
+        count -= 1
+    # A merged cell goes as a whole or not at all.
+    while any(first < count <= last for first, _, last, _ in continuation.spans):
+        count -= 1
+    return count
+
+
 def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
     if len(original.rows[0]) != len(continuation.rows[0]):
         msg = f"표 {original.number}의 이어지는 쪽에서 열 수가 바뀌었습니다."
         raise ValueError(msg)
-    header_repeats = original.rows[0] == continuation.rows[0] and not any(
-        first == 0 and last > 0 for first, _, last, _ in continuation.spans
-    )
-    skip = int(header_repeats)
+    skip = _repeated_rows(original, continuation)
     shift = len(original.rows) - skip
     spans = tuple(
         (first + shift, left, last + shift, right)
@@ -942,7 +1008,7 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
         raise ValueError(msg)
     paper = PaperPDF(_cover_bibliography(pdf))
     lines_by_page = [page.extract_text_lines() for page in pdf.pages]
-    previous: list[tuple[Box, PaperTable]] = []
+    previous: list[_Previous] = []
     for page, lines in zip(pdf.pages, lines_by_page, strict=True):
         found = _reading_order(
             list(_captioned_tables(page, lines, previous, paper.tables))
@@ -958,7 +1024,10 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
                 paper.tables[table.number] = table
         # Only the last part of a table can continue on the next page.
         areas = {table.number: area for _, area, table in found}
-        previous = [(area, paper.tables[number]) for number, area in areas.items()]
+        previous = [
+            _Previous(area, paper.tables[number], _ended(number, area, found))
+            for number, area in areas.items()
+        ]
         for line in lines:
             text = line["text"]
             if (

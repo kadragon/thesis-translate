@@ -659,17 +659,26 @@ def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
 
 
 def _boxed_grid(x0: int, top: int, x1: int, bottom: int, cells: str) -> str:
-    """Draw a 2x2 grid; ``cells`` is four words, coordinates count from the top."""
+    """Draw a grid with two words of ``cells`` a row, coordinates from the top.
+
+    The word ``-`` in the first column joins the cell with the one above.
+    """
+    words = cells.split()
+    rows = len(words) // 2
     low, high = 842 - bottom, 842 - top
-    middle_x, middle_y = (x0 + x1) // 2, (low + high) // 2
+    middle_x = (x0 + x1) // 2
+    ys = [high - (high - low) * row // rows for row in range(1, rows + 1)]
     stream = (
         f"{x0} {low} {x1 - x0} {high - low} re S\n"
         f"{middle_x} {low} m {middle_x} {high} l S\n"
-        f"{x0} {middle_y} m {x1} {middle_y} l S\n"
     )
-    spots = [(x, y) for y in (middle_y, low) for x in (x0, middle_x)]
-    for (x, y), word in zip(spots, cells.split(), strict=True):
-        stream += f"BT /F1 10 Tf {x + 10} {y + 10} Td ({word}) Tj ET\n"
+    for row, y in enumerate(ys[:-1]):
+        left = middle_x if words[2 * row + 2] == "-" else x0
+        stream += f"{left} {y} m {x1} {y} l S\n"
+    spots = [(x, y) for y in ys for x in (x0, middle_x)]
+    for (x, y), word in zip(spots, words, strict=True):
+        if word != "-":
+            stream += f"BT /F1 10 Tf {x + 10} {y + 10} Td ({word}) Tj ET\n"
     return stream
 
 
@@ -1164,6 +1173,134 @@ def test_continues_tables_from_a_page_with_two_columns(
 
 
 @pytest.mark.parametrize(
+    ("first", "second", "rows", "spans"),
+    [
+        pytest.param(
+            "Group Score Name Mean a b",
+            "Group Score Name Mean c d",
+            ["Group Score", "Name Mean", "a b", "c d"],
+            (),
+            id="two-rows",
+        ),
+        pytest.param(
+            "Group Score - Mean a b",
+            "Group Score - Mean c d",
+            ["Group Score", "None Mean", "a b", "c d"],
+            ((0, 0, 1, 0),),
+            id="cell-merged-downward",
+        ),
+        pytest.param(
+            # The merged cell reaches a row of the part, so no row can go.
+            "Group Score - Mean a b",
+            "Group Score - Other c d",
+            ["Group Score", "None Mean", "a b", "Group Score", "None Other", "c d"],
+            ((0, 0, 1, 0), (3, 0, 4, 0)),
+            id="merged-cell-over-another-row",
+        ),
+        pytest.param(
+            "H I a b",
+            "H I a b",
+            ["H I", "a b", "a b"],
+            (),
+            id="only-row-of-the-part-is-the-same",
+        ),
+        pytest.param(
+            "Group Score A 10 B 20",
+            "Group Score A 10 C 30",
+            ["Group Score", "A 10", "B 20", "A 10", "C 30"],
+            (),
+            id="first-row-of-data-is-the-same",
+        ),
+        pytest.param(
+            "Group Score A -.45** B .20",
+            "Group Score A -.45** C .30",
+            ["Group Score", "A -.45**", "B .20", "A -.45**", "C .30"],
+            (),
+            id="first-row-of-data-is-the-same-without-a-leading-zero",
+        ),
+        pytest.param(
+            "Group Score - 2019 a b",
+            "Group Score - 2019 c d",
+            ["Group Score", "None 2019", "a b", "c d"],
+            ((0, 0, 1, 0),),
+            id="number-beside-a-cell-merged-downward",
+        ),
+    ],
+)
+def test_repeated_header_rows_are_dropped_from_the_next_part(
+    tmp_path: Path,
+    first: str,
+    second: str,
+    rows: list[str],
+    spans: tuple[tuple[int, int, int, int], ...],
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _caption(50, 490, "Table 1. Wide") + _boxed_grid(50, 500, 545, 800, first),
+        _caption(50, 30, r"Table 1 \(continued\)")
+        + _boxed_grid(50, 40, 545, 190, second),
+    )
+
+    table = read_paper_pdf(pdf).tables["1"]
+
+    assert [" ".join(map(str, row)) for row in table.rows] == rows
+    assert table.spans == spans
+
+
+@pytest.mark.parametrize(
+    ("first_page", "part"),
+    [
+        pytest.param(
+            _caption(50, 90, "Table 1. Top")
+            + _boxed_grid(50, 100, 545, 300, "H I a b")
+            + _caption(50, 490, "Table 2. Last")
+            + _boxed_grid(50, 500, 545, 800, "J K e f"),
+            _boxed_grid(50, 40, 545, 140, "H I x y"),
+            id="one-column",
+        ),
+        pytest.param(
+            # Table 2 also goes on in the right column, where table 1 is not.
+            _caption(50, 90, "Table 1. Top")
+            + _boxed_grid(50, 100, 290, 300, "H I a b")
+            + _caption(50, 490, "Table 2. Last")
+            + _boxed_grid(50, 500, 290, 800, "J K e f")
+            + _caption(310, 30, r"Table 2 \(continued\)")
+            + _boxed_grid(310, 40, 550, 140, "J K g h"),
+            _boxed_grid(50, 40, 290, 140, "H I x y"),
+            id="next-table-goes-on-in-the-other-column",
+        ),
+    ],
+)
+def test_untitled_grid_does_not_join_a_table_that_ended(
+    tmp_path: Path, first_page: str, part: str
+):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(pdf, first_page, part)
+
+    paper = read_paper_pdf(pdf)
+
+    assert paper.tables["1"].rows == [["H", "I"], ["a", "b"]]
+    # The grid is in no table, so its text must stay in the paper.
+    assert list(paper.table_boxes) == [1]
+
+
+def test_captioned_part_joins_a_table_that_stands_above_another(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _caption(50, 90, "Table 1. Top")
+        + _boxed_grid(50, 100, 545, 300, "H I a b")
+        + _caption(50, 490, "Table 2. Last")
+        + _boxed_grid(50, 500, 545, 800, "J K e f"),
+        _caption(50, 30, r"Table 1 \(continued\)")
+        + _boxed_grid(50, 40, 545, 140, "H I x y"),
+    )
+
+    assert read_paper_pdf(pdf).tables["1"].rows[-1] == ["x", "y"]
+
+
+@pytest.mark.parametrize(
     "caption",
     [
         "Table 1. Appendix",
@@ -1283,6 +1420,44 @@ def test_number_repeated_in_the_same_column_is_an_error(tmp_path: Path, right: s
 
 
 _CONTINUED = r"Table 1 \(continued\)"
+_TALLER = _caption(310, 240, "Table 2. Right") + _boxed_grid(
+    310, 250, 550, 700, "J K e f"
+)
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        pytest.param(
+            [
+                _caption(50, 90, "Table 1. Top")
+                + _boxed_grid(50, 100, 290, 200, "H I a b")
+            ],
+            id="new-table",
+        ),
+        pytest.param(
+            [
+                _LEFT,
+                _caption(50, 30, _CONTINUED) + _boxed_grid(50, 40, 290, 140, "H I x y"),
+            ],
+            id="continued-part",
+        ),
+        pytest.param(
+            [_LEFT, _boxed_grid(50, 40, 290, 140, "H I x y")], id="captionless-part"
+        ),
+    ],
+)
+def test_number_repeated_in_the_same_column_beside_a_taller_grid_is_an_error(
+    tmp_path: Path, pages: list[str]
+):
+    pdf = tmp_path / "paper.pdf"
+    other = _caption(50, 390, "Table 1. Other") + _boxed_grid(
+        50, 400, 290, 500, "L M c d"
+    )
+    _pages_pdf(pdf, *pages[:-1], pages[-1] + _TALLER + other)
+
+    with pytest.raises(ValueError, match="표 1 번호가 중복"):
+        read_paper_pdf(pdf)
 
 
 @pytest.mark.parametrize(
