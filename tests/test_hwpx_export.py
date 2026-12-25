@@ -699,7 +699,10 @@ def _tagged_page(*lines: tuple[int, int, str]) -> str:
     )
 
 
-def test_reads_references_tagged_as_a_list_inside_a_paragraph(tmp_path: Path):
+@pytest.mark.parametrize("end_tag", ["/Pg 6 0 R /K 8", ""])
+def test_reads_references_tagged_as_a_list_inside_a_paragraph(
+    tmp_path: Path, end_tag: str
+):
     pdf = tmp_path / "paper.pdf"
     # The second column starts above the heading, so only the tag tree has the order.
     # The tree also holds a caption of page 1 and a running title after the heading.
@@ -727,7 +730,7 @@ def test_reads_references_tagged_as_a_list_inside_a_paragraph(tmp_path: Path):
             "<< /S /P /P 8 0 R /Pg 4 0 R /K 0 >>",
             "<< /S /P /P 8 0 R /Pg 6 0 R /K 10 >>",
             "<< /S /P /P 8 0 R /Pg 6 0 R /K 18 0 R >>",
-            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 8 >>",
+            f"<< /S /H2 /P 8 0 R {end_tag} >>",
             "<< /S /P /P 8 0 R /Pg 6 0 R /K 9 >>",
             "<< /S /L /P 10 0 R /K 19 0 R >>",
             "<< /S /L /P 10 0 R /K 20 0 R >>",
@@ -774,6 +777,30 @@ def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
         text_key("1. A. First (2001): 1."),
         text_key("2. B. Second (2002): 2."),
     ]
+
+
+def test_caption_beside_the_references_does_not_end_them(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (320, 680, "Figure 2. Scores"),
+            (54, 660, "2. B. Second (2002): 2."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R 10 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 2 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 3 >>",
+        ),
+    )
+
+    references = [text_key(entry) for entry in read_paper_pdf(pdf).references]
+    assert references[0] == text_key("1. A. First (2001): 1.")
+    assert references[-1] == text_key("2. B. Second (2002): 2.")
 
 
 def test_references_end_at_a_heading_without_a_tag(tmp_path: Path):

@@ -887,6 +887,7 @@ def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
 class _Block(NamedTuple):
     position: tuple[int, float]  # page number and top
     left: float
+    right: float
     text: str
     heading: bool
 
@@ -987,44 +988,65 @@ def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Bloc
         level = _HEADING_TAGS.get(node["type"])
         if level:
             headings[text_key(text)] = level
-        first = columns[0][0]
-        position = (first["page_number"], first["top"])
-        blocks.append(_Block(position, first["x0"], text, level is not None))
+        left, top, right, _ = objects_to_bbox(columns[0])
+        position = (columns[0][0]["page_number"], top)
+        blocks.append(_Block(position, left, right, text, level is not None))
     return blocks
 
 
+def _precedes(block: _Block, end: _Block) -> bool:
+    """Compare two blocks in reading order, column by column."""
+    if block.position[0] != end.position[0]:
+        return block.position < end.position
+    if block.right <= end.left:
+        return True
+    return block.left < end.right and block.position < end.position
+
+
 def _references_in_tag_order(
-    tagged: list[_Block], start_page: int, end_page: int | None
+    tagged: list[_Block], start: _Block, end: _Block | None
 ) -> list[_Block] | None:
     """Return the tagged bibliography, which can go on in a higher second column.
 
-    Return ``None`` when the tags lack the start or the end that the lines show.
+    ``start`` and ``end`` are lines. Return ``None`` when the start has no tag.
     """
-    heading = max(
+    index = max(
         (
-            index
-            for index, block in enumerate(tagged)
-            if block.position[0] == start_page and is_reference_heading(block.text)
+            i
+            for i, block in enumerate(tagged)
+            if block.position[0] == start.position[0]
+            and is_reference_heading(block.text)
         ),
         default=None,
     )
-    if heading is None:
+    if index is None:
         return None
     # The tree can also hold front matter, captions and running titles after the
     # bibliography: skip earlier content, except a column to the right.
-    start, left, _, _ = tagged[heading]
+    heading = tagged[index]
     blocks = [
         block
-        for block in tagged[heading + 1 :]
-        if block.position > start
-        or (block.position[0] == start_page and block.left > left)
+        for block in tagged[index + 1 :]
+        if block.position > heading.position
+        or (block.position[0] == heading.position[0] and block.left > heading.left)
     ]
-    end = next(
-        (i for i, block in enumerate(blocks) if follows_references(block.text)), None
+    # A table or figure can stand beside the references, so its caption ends them only
+    # on the page where the lines end.
+    end_page = end.position[0] if end else None
+    stop = next(
+        (
+            i
+            for i, block in enumerate(blocks)
+            if is_back_matter_heading(block.text)
+            or (block.position[0] == end_page and follows_references(block.text))
+        ),
+        len(blocks),
     )
-    if end_page is not None and (end is None or blocks[end].position[0] != end_page):
-        return None
-    return blocks[:end]
+    tagged_end = stop < len(blocks) and blocks[stop].position[0] == end_page
+    blocks = blocks[:stop]
+    if end and not tagged_end:
+        blocks = [block for block in blocks if _precedes(block, end)]
+    return blocks
 
 
 def _reference_list(
@@ -1036,18 +1058,22 @@ def _reference_list(
     # Use the last References heading so a table-of-contents entry does not
     # start the bibliography at the beginning of the article.
     flat = [
-        ((number, line["top"]), line["text"])
+        _Block((number, line["top"]), line["x0"], line["x1"], line["text"], False)
         for number, lines in enumerate(lines_by_page, 1)
         for line in lines
     ]
     start = next(
-        (pos for pos, text in reversed(flat) if is_reference_heading(text)), None
+        (line for line in reversed(flat) if is_reference_heading(line.text)), None
     )
     if start is None:
         return []
 
     end = next(
-        (pos for pos, text in flat if pos > start and follows_references(text)),
+        (
+            line
+            for line in flat
+            if line.position > start.position and follows_references(line.text)
+        ),
         None,
     )
 
@@ -1073,16 +1099,21 @@ def _reference_list(
             if text_key(text) not in furniture and not is_reference_heading(text)
         ]
 
-    def in_span(position: tuple[int, float]) -> bool:
-        return position > start and (end is None or position < end)
+    def between(blocks: list[_Block]) -> list[_Block]:
+        return [
+            block
+            for block in blocks
+            if block.position > start.position
+            and (end is None or block.position < end.position)
+        ]
 
-    blocks = _references_in_tag_order(tagged, start[0], end and end[0])
+    blocks = _references_in_tag_order(tagged, start, end)
     if blocks is None:
-        blocks = [block for block in tagged if in_span(block.position)]
+        blocks = between(tagged)
     tagged_entries = entries(block.text for block in blocks if not block.heading)
     if tagged_entries:
         return [_join_reference(text) for text in tagged_entries]
-    return _flat_references(entries(text for pos, text in flat if in_span(pos)))
+    return _flat_references(entries(line.text for line in between(flat)))
 
 
 def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
