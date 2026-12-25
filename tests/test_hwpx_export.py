@@ -669,6 +669,40 @@ def test_reads_a_structure_tree_without_children_as_untagged(tmp_path: Path):
     assert not paper.tagged_headings
 
 
+def test_reads_tags_whose_attributes_point_back_into_the_file(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _TAGGED_LINES,
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+            "<< /S /H1 /P 6 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K [2 3] /A << /O /Layout /Ref 4 0 R >> >>",
+        ),
+    )
+
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key(
+        "Example, J. Learning to learn. Example Press."
+    )
+
+
+def test_reads_a_structure_tree_that_contains_itself(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _TAGGED_LINES,
+        structure=(
+            "<< /Type /StructTreeRoot /K 7 0 R >>",
+            "[<< /S /Div /K 7 0 R >> 8 0 R 9 0 R]",
+            "<< /S /H1 /P 6 0 R /Pg 4 0 R /K [1 8 0 R] >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K [2 3] >>",
+        ),
+    )
+
+    assert len(read_paper_pdf(pdf).references) == 1
+
+
 def test_reads_headings_and_references_from_the_structure_tree(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(

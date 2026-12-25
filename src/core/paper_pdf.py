@@ -12,7 +12,8 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
-from pdfminer.pdftypes import resolve1
+from pdfminer.pdftypes import PDFObjRef, resolve1
+from pdfminer.psparser import literal_name
 from pdfplumber.utils import extract_text, objects_to_bbox
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
@@ -879,6 +880,46 @@ def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
     )
 
 
+def _structure(pdf: pdfplumber.PDF) -> list[dict[str, Any]]:
+    """Return the tags that hold marked content, as a tree.
+
+    ``pdf.structure_tree`` also copies the layout attributes of each tag, which fails
+    when they point back into the file.
+    """
+    root = resolve1(pdf.doc.catalog.get("StructTreeRoot")) or {}
+    roles = resolve1(root.get("RoleMap")) or {}
+    pages = {page.page_obj.pageid: page.page_number for page in pdf.pages}
+    seen: set[int] = set()
+
+    def read(parent: dict[str, Any], node: dict[str, Any]) -> dict[str, Any]:
+        kids = resolve1(parent.get("K"))
+        for ref in kids if isinstance(kids, list) else [parent.get("K")]:
+            if isinstance(ref, PDFObjRef):
+                if ref.objid in seen:
+                    continue
+                seen.add(ref.objid)
+            kid = resolve1(ref)
+            if isinstance(kid, int):
+                node["mcids"].append(kid)
+            elif isinstance(kid, dict) and "MCID" in kid:
+                node["mcids"].append(kid["MCID"])
+            elif isinstance(ref, PDFObjRef) and isinstance(kid, dict) and "S" in kid:
+                # A tag is always a reference, so ``seen`` ends every loop.
+                kind = literal_name(kid["S"])
+                child: dict[str, Any] = {
+                    "type": literal_name(roles.get(kind, kind)),
+                    "page_number": pages.get(getattr(kid.get("Pg"), "objid", None)),
+                    "mcids": [],
+                    "children": [],
+                }
+                if read(kid, child)["mcids"] or child["children"]:
+                    node["children"].append(child)
+        return node
+
+    tree: list[dict[str, Any]] = read(root, {"mcids": [], "children": []})["children"]
+    return tree
+
+
 def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
     for node in tree:
         yield node
@@ -966,9 +1007,7 @@ def _flat_references(lines: Iterable[str]) -> list[str]:
 
 
 def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Block]:
-    # /K is optional in the structure tree root, but pdfplumber reads it unchecked.
-    root = resolve1(pdf.doc.catalog.get("StructTreeRoot"))
-    tree = pdf.structure_tree if root and "K" in root else []
+    tree = _structure(pdf)
     if not tree:
         return []
     chars: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
