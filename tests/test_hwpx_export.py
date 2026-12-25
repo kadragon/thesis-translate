@@ -779,15 +779,17 @@ def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
     ]
 
 
-def test_reads_both_columns_below_a_centered_references_heading(tmp_path: Path):
+@pytest.mark.parametrize("heading", [54, 270], ids=["left", "center"])
+def test_reads_both_columns_between_headings_across_them(tmp_path: Path, heading: int):
     pdf = tmp_path / "paper.pdf"
     entries = [f"{n}. A. Author, A Title of Work (200{n}): {n}." for n in range(1, 6)]
     places = [(54, 680), (54, 660), (320, 680), (320, 660), (320, 640)]
     _pages_pdf(
         pdf,
         _tagged_page(
-            (270, 700, "References"),
+            (heading, 700, "References"),
             *((x, y, text) for (x, y), text in zip(places, entries, strict=True)),
+            (270, 600, "Appendix"),
         ),
         structure=(
             "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R] >>",
@@ -801,16 +803,16 @@ def test_reads_both_columns_below_a_centered_references_heading(tmp_path: Path):
     ]
 
 
-def test_reads_a_short_second_column_above_the_references_heading(tmp_path: Path):
+def test_running_title_on_a_one_column_page_is_not_a_reference(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     body = "Some text of the article body."
     _pages_pdf(
         pdf,
         _tagged_page(*((x, y, body) for x in (54, 320) for y in (700, 680, 660))),
         _tagged_page(
-            (54, 100, "References"),
-            (54, 80, "1. A. First, Left Column (2001): 1."),
-            (320, 740, "2. B. Second, Right Column (2002): 2."),
+            (54, 700, "References"),
+            (54, 680, "1. A. First (2001): 1."),
+            (320, 740, "Running title of the bibliography"),
         ),
         structure=(
             "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
@@ -820,10 +822,8 @@ def test_reads_a_short_second_column_above_the_references_heading(tmp_path: Path
         ),
     )
 
-    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
-        text_key("1. A. First, Left Column (2001): 1."),
-        text_key("2. B. Second, Right Column (2002): 2."),
-    ]
+    (reference,) = read_paper_pdf(pdf).references
+    assert text_key(reference) == text_key("1. A. First (2001): 1.")
 
 
 def test_caption_beside_the_references_is_not_part_of_them(tmp_path: Path):

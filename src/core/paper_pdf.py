@@ -1039,8 +1039,12 @@ def _references_in_tag_order(
         len(blocks),
     )
     if end and (stop == len(blocks) or blocks[stop].position[0] != end_page):
-        # The end has no tag.
-        blocks = [block for block in blocks[:stop] if order(block) < order(end)]
+        # The end has no tag. It can stand below both columns.
+        blocks = [
+            block
+            for block in blocks[:stop]
+            if block.position < end.position or order(block) < order(end)
+        ]
     return [block for block in blocks[:stop] if not follows_references(block.text)]
 
 
@@ -1102,18 +1106,14 @@ def _reference_list(
             and (end is None or block.position < end.position)
         ]
 
-    # The page of the heading can have too few lines on the right to show its columns,
-    # so look at the page before it too. A heading across both columns starts left of
-    # the middle, and the second column does not.
-    ends = {start.position[0], end.position[0] if end else start.position[0]}
+    # A heading across both columns starts left of the middle, and the second column
+    # does not.
     second_columns = {}
-    if any(
-        _gutter(pdf.pages[number - 1], lines_by_page[number - 1], []) is not None
-        for number in ends | {max(1, start.position[0] - 1)}
-    ):
-        for number in ends:
-            left, _, right, _ = pdf.pages[number - 1].bbox
-            second_columns[number] = (left + right) / 2 - _GUTTER_SLACK
+    for number in {start.position[0], end.position[0] if end else start.position[0]}:
+        page = pdf.pages[number - 1]
+        if _gutter(page, lines_by_page[number - 1], []) is not None:
+            middle = (page.bbox[0] + page.bbox[2]) / 2
+            second_columns[number] = middle - _GUTTER_SLACK
     blocks = _references_in_tag_order(tagged, start, end, second_columns)
     if blocks is None:
         blocks = between(tagged)
