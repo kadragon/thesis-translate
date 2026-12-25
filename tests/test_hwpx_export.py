@@ -1069,6 +1069,103 @@ def test_running_header_tagged_as_a_heading_keeps_the_references(tmp_path: Path)
     ]
 
 
+def test_line_repeated_in_a_tagged_running_header_stays_in_its_reference(
+    tmp_path: Path,
+):
+    header = (54, 810, "Journal of Science 2024")
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            header,
+            (54, 700, "References"),
+            (54, 680, "1. A. First title."),
+            (54, 660, "2. B. Second title."),
+        ),
+        _tagged_page(
+            header,
+            (54, 700, "2024."),
+            (54, 660, "Springer Nature remains neutral."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
+            "<< /S /H2 /P 8 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 2 >>",
+        ),
+    )
+
+    assert references == [
+        text_key("1. A. First title."),
+        text_key("2. B. Second title. 2024."),
+    ]
+
+
+def test_untagged_references_before_tagged_note_heading_over_two_lines(
+    tmp_path: Path,
+):
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First title."),
+            (54, 660, "2. B. Second title."),
+            (54, 620, "Note from the publisher"),
+            (54, 608, "of this journal"),
+            (54, 590, "Springer Nature remains neutral."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K [3 4] >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 5 >>",
+        ),
+    )
+
+    assert references == [
+        text_key("1. A. First title."),
+        text_key("2. B. Second title."),
+    ]
+
+
+_NOTE_TEXT = "Springer Nature remains neutral with regard to claims."
+
+
+@pytest.mark.parametrize("tagged", [True, False])
+@pytest.mark.parametrize(
+    "note",
+    [("Publisher's note", _NOTE_TEXT), (f"Publisher's Note {_NOTE_TEXT}", "in maps.")],
+    ids=["own line", "same line"],
+)
+def test_publisher_note_ends_the_references(
+    tmp_path: Path, note: tuple[str, str], *, tagged: bool
+):
+    structure = (
+        "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R 10 0 R 11 0 R] >>",
+        "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K 1 >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K [2 3] >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K 4 >>",
+        "<< /S /P /P 6 0 R /Pg 4 0 R /K 5 >>",
+    )
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First title."),
+            (54, 660, "2. B. Reading a"),
+            (64, 640, "publisher's note. 2024."),
+            (54, 600, note[0]),
+            (54, 580, note[1]),
+        ),
+        structure=structure if tagged else (),
+    )
+
+    assert references == [
+        text_key("1. A. First title."),
+        text_key("2. B. Reading a publisher's note. 2024."),
+    ]
+
+
 @pytest.mark.parametrize("heading", ["Author contributions", "License and Terms"])
 def test_references_end_before_new_section(tmp_path: Path, heading: str):
     references = _references(

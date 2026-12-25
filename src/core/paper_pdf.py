@@ -98,6 +98,10 @@ _FIGURE_CAPTION = re.compile(
     r"^(?:fig(?:ure)?\.?|figura|그림)\s+(?:\d+|(?-i:[IVXLC]+))\s*[.:]",
     re.IGNORECASE,
 )
+# The text of the note can stand in the line of its heading.
+_PUBLISHER_NOTE = re.compile(
+    r"^Publisher['\u2019]s [Nn]ote(?:[.:]?$|[.:]?\s+Springer Nature remains neutral)"
+)
 _HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
 _HEADING_TAGS = {"H1": 1, "H2": 2, "H3": 3}
 _BLOCK_TAGS = {"P", "LI", *_HEADING_TAGS}
@@ -298,6 +302,7 @@ def follows_references(text: str) -> bool:
         is_back_matter_heading(text)
         or TABLE_CAPTION.fullmatch(text)
         or _FIGURE_CAPTION.match(text)
+        or _PUBLISHER_NOTE.match(_HEADING_MARKUP.sub("", text))
     )
 
 
@@ -979,6 +984,7 @@ class _Block(NamedTuple):
     position: tuple[int, float]  # page number and top
     left: float
     right: float
+    bottom: float
     text: str
     heading: bool
 
@@ -1088,7 +1094,8 @@ def _column_blocks(
                 text = extract_text(part["chars"], x_tolerance_ratio=_WORD_GAP)
             position = (page.page_number, part["top"])
             text = " ".join(text.split())
-            found.append(_Block(position, part["x0"], part["x1"], text, heading=False))
+            box = part["x0"], part["x1"], part["bottom"]
+            found.append(_Block(position, *box, text, heading=False))
         found.sort(key=lambda block: _reading_position(block, later_columns))
         blocks = found + blocks
         for index in reversed(range(len(found))):
@@ -1174,9 +1181,9 @@ def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Bloc
         level = _HEADING_TAGS.get(node["type"])
         if level:
             headings[text_key(text)] = level
-        left, top, right, _ = objects_to_bbox(columns[0])
+        left, top, right, bottom = objects_to_bbox(columns[0])
         position = (columns[0][0]["page_number"], top)
-        blocks.append(_Block(position, left, right, text, level is not None))
+        blocks.append(_Block(position, left, right, bottom, text, level is not None))
     return blocks
 
 
@@ -1303,14 +1310,9 @@ def _before_tagged_notes(
     # The heading of a note stands directly above it. A running header does not.
     for heading in headings:
         page, column, top = _reading_position(heading, later_columns)
-        below = (
-            _reading_position(line, later_columns)
-            for line in body
-            if text_key(line.text) not in text_key(heading.text)
-        )
-        following = next(
-            (place for place in below if place > (page, column, top)), None
-        )
+        end = page, column, heading.bottom - _LINE_SLACK
+        places = (_reading_position(line, later_columns) for line in body)
+        following = next((place for place in places if place > end), None)
         if following and following[2] >= notes.get(following[:2], math.inf):
             key = page, column
             notes[key] = min(top - _LINE_SLACK, notes.get(key, math.inf))
