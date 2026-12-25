@@ -1286,7 +1286,10 @@ def _reference_end(lines: list[_Block]) -> _Block | None:
 
 
 def _before_tagged_notes(
-    body: list[_Block], blocks: list[_Block], later_columns: dict[int, list[float]]
+    body: list[_Block],
+    blocks: list[_Block],
+    headings: list[_Block],
+    later_columns: dict[int, list[float]],
 ) -> list[_Block]:
     """Recover entries only when the tags skip every visible reference start."""
     if not body or not _REFERENCE_START.match(body[0].text):
@@ -1297,6 +1300,20 @@ def _before_tagged_notes(
         page, column, top = _reading_position(block, later_columns)
         key = page, column
         notes[key] = min(top - _LINE_SLACK, notes.get(key, math.inf))
+    # The heading of a note stands directly above it. A running header does not.
+    for heading in headings:
+        page, column, top = _reading_position(heading, later_columns)
+        below = (
+            _reading_position(line, later_columns)
+            for line in body
+            if text_key(line.text) not in text_key(heading.text)
+        )
+        following = next(
+            (place for place in below if place > (page, column, top)), None
+        )
+        if following and following[2] >= notes.get(following[:2], math.inf):
+            key = page, column
+            notes[key] = min(top - _LINE_SLACK, notes.get(key, math.inf))
 
     recovered = []
     for line in body:
@@ -1364,13 +1381,14 @@ def _reference_list(
     blocks = _references_in_tag_order(tagged, start, end, later_columns)
     if blocks is None:
         blocks = between(tagged)
+    headings = [block for block in blocks if block.heading]
     blocks = [block for block in blocks if is_entry(block)]
     if blocks and any(_REFERENCE_START.match(block.text) for block in blocks):
         return [_join_reference(block.text) for block in blocks]
 
     body = [line for line in between(lines) if is_entry(line)]
     if blocks:
-        body = _before_tagged_notes(body, blocks, later_columns)
+        body = _before_tagged_notes(body, blocks, headings, later_columns)
         if not body:
             return [_join_reference(block.text) for block in blocks]
     return _flat_references([line.text for line in body])
