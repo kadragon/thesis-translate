@@ -1097,6 +1097,74 @@ def test_numbered_references_start_only_at_the_next_number(tmp_path: Path):
     ]
 
 
+def test_pages_that_run_into_the_next_line_do_not_start_a_reference(tmp_path: Path):
+    lines = [
+        "1. First, A. One title. J One. 2001;1:10-",
+        "4. doi: 10.1000/one",
+        "2. Second, B. Two title. J Two. 2002;2:20-9.",
+        "3. Third, C. Three title. J Three. 2003;3:30-9.",
+    ]
+
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 420, "References"),
+            *((54, 400 - 20 * i, line) for i, line in enumerate(lines)),
+        ),
+    )
+
+    assert references == [
+        text_key(" ".join(lines[:2])),
+        text_key(lines[2]),
+        text_key(lines[3]),
+    ]
+
+
+def test_splits_columns_that_meet_right_of_the_middle(tmp_path: Path):
+    # The left column ends right of the middle of the page, which is at 297.5.
+    left = "with a title that is as wide as the left column of this"
+    right = "goes on in the right column"
+
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (70, 420, "References"),
+            (70, 400, "1. First, A. (2001). One"),
+            *((82, y, left) for y in (380, 360, 340, 320, 300)),
+            (330, 400, "2. Second, B. (2002). Two"),
+            *((342, y, right) for y in (380, 360)),
+            (330, 340, "3. Third, C. (2003). Three"),
+            *((342, y, right) for y in (320, 300)),
+        ),
+    )
+
+    assert references == [
+        text_key(" ".join(["1. First, A. (2001). One", *[left] * 5])),
+        text_key(f"2. Second, B. (2002). Two {right} {right}"),
+        text_key(f"3. Third, C. (2003). Three {right} {right}"),
+    ]
+
+
+def test_number_at_the_middle_of_the_page_starts_the_second_column(tmp_path: Path):
+    right = "goes on in the right column"
+
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 420, "References"),
+            (54, 400, "1. First, A. (2001). One"),
+            *((66, y, "goes on in the left column") for y in (380, 360, 340)),
+            (297, 400, "2. Second, B. (2002). Two"),
+            *((312, y, right) for y in (380, 360, 340)),
+        ),
+    )
+
+    assert references == [
+        text_key("1. First, A. (2001). One" + " goes on in the left column" * 3),
+        text_key(f"2. Second, B. (2002). Two {right} {right} {right}"),
+    ]
+
+
 def test_splits_references_whose_year_has_no_full_stop(tmp_path: Path):
     references = _references(
         tmp_path,
@@ -1144,6 +1212,31 @@ def test_keeps_tagged_text_after_a_span_inside_it(tmp_path: Path):
     )
 
     assert references == [text_key("1. A. First, A title.")]
+
+
+def test_text_after_a_span_that_starts_a_tag_is_in_that_tag(tmp_path: Path):
+    tab = "/Span << /ActualText (\\t) >> BDC ( ) Tj EMC "
+
+    references = _references(
+        tmp_path,
+        "/H1 << /MCID 0 >> BDC BT /F1 10 Tf 54 700 Td (References) Tj ET EMC\n"
+        "/P << /MCID 1 >> BDC BT /F1 10 Tf 54 680 Td (1. A. First, A title.) Tj "
+        "ET EMC\n"
+        f"/P << /MCID 2 >> BDC BT /F1 10 Tf 54 660 Td {tab}(2.) Tj {tab}"
+        "16 0 Td (B. Second,) Tj ET EMC\n"
+        "/P << /MCID 3 >> BDC BT /F1 10 Tf 70 640 Td (Another title.) Tj ET EMC\n",
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+            "<< /S /H1 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K [2 3] >>",
+        ),
+    )
+
+    assert references == [
+        text_key("1. A. First, A title."),
+        text_key("2. B. Second, Another title."),
+    ]
 
 
 def test_running_text_with_a_page_number_is_not_a_reference(tmp_path: Path):

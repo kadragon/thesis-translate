@@ -12,8 +12,10 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 import pdfplumber
 from pdfminer.pdfexceptions import PDFException, PSException
+from pdfminer.pdfinterp import PDFPageInterpreter
 from pdfminer.pdftypes import PDFObjRef, resolve1
 from pdfminer.psparser import literal_name
+from pdfplumber.page import PDFPageAggregatorWithMarkedContent
 from pdfplumber.utils import extract_text, objects_to_bbox
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
@@ -21,6 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Iterator
     from pathlib import Path
 
+    from pdfminer.psparser import PSLiteral
     from pdfplumber.page import Page
     from pdfplumber.table import Table
 
@@ -887,6 +890,39 @@ def _extend_table(original: PaperTable, continuation: PaperTable) -> PaperTable:
     )
 
 
+class _NestedContent(PDFPageAggregatorWithMarkedContent):
+    """Give text after a span, such as a tab, the ID of the content around it.
+
+    pdfplumber forgets that ID when marked content without an ID starts inside. The
+    span itself keeps no ID: it can hold spaces that only let a URL break.
+    """
+
+    def __init__(self, page: Page) -> None:
+        pdf = page.pdf
+        super().__init__(pdf.rsrcmgr, page.page_number, pdf.laparams)
+        self._around: list[int | None] = []
+
+    def begin_tag(self, tag: PSLiteral, props: Any = None) -> None:
+        around = self.cur_mcid
+        super().begin_tag(tag, props)
+        # Content with its own ID ends the text of the content around it.
+        self._around.append(around if self.cur_mcid is None else None)
+
+    def end_tag(self) -> None:
+        super().end_tag()
+        self.cur_mcid = self._around.pop() if self._around else None
+
+
+def _read_layout(page: Page) -> None:
+    """Read the page as ``page.layout`` does on first use, with ``_NestedContent``."""
+    device = _NestedContent(page)
+    try:
+        PDFPageInterpreter(page.pdf.rsrcmgr, device).process_page(page.page_obj)
+    except Exception as error:
+        raise PdfminerException(error) from error
+    page._layout = device.get_result()
+
+
 def _structure(pdf: pdfplumber.PDF) -> list[dict[str, Any]]:
     """Return the tags that hold marked content, as a tree.
 
@@ -999,10 +1035,10 @@ def _later_columns(page: Page, lines: list[dict[str, Any]]) -> list[float]:
     if gutter is None:
         return []
     middle = (page.bbox[0] + page.bbox[2]) / 2
+    parts = [part for line in lines for part in _split_line(line, every=True)]
+    starts = Counter(round(part["x0"]) for part in parts)
     if gutter < middle - _GUTTER_SLACK:
         # The columns of a page with three are equally wide.
-        parts = [part for line in lines for part in _split_line(line, every=True)]
-        starts = Counter(round(part["x0"]) for part in parts)
         first = max(starts, key=lambda x: (x < gutter, starts[x]))
         third = 2 * gutter - first
         near = (n for x, n in starts.items() if abs(x - third) < _GUTTER_SLACK)
@@ -1010,8 +1046,11 @@ def _later_columns(page: Page, lines: list[dict[str, Any]]) -> list[float]:
             # A number hangs to the left of the text of its entry.
             return [gutter - 2 * _GUTTER_SLACK, third - 2 * _GUTTER_SLACK]
     # A heading across both columns starts left of the middle, and the second column
-    # does not.
-    return [middle - _GUTTER_SLACK]
+    # does not. The first column can end right of the middle.
+    second = min(
+        (x for x in starts if middle - _GUTTER_SLACK <= x <= gutter), default=middle
+    )
+    return [max(middle, second) - _GUTTER_SLACK]
 
 
 def _reading_position(
@@ -1091,14 +1130,19 @@ def _join_reference(text: str) -> str:
 def _flat_references(lines: list[str]) -> list[str]:
     numbered = any(_FIRST_NUMBER.match(line) for line in lines)
     entries: list[list[str]] = []
+    matches = [_ENTRY_NUMBER.match(line) for line in lines]
+    numbers = [int(match[1]) if match else 0 for match in matches]
     last = 0
-    for line in lines:
-        number = _ENTRY_NUMBER.match(line)
+    for index, line in enumerate(lines):
         if numbered:
             # A line in a numbered list can also start with a page or end with a year.
-            step = int(number[1]) - last if number else 0
-            starts = 0 < step <= _MAX_NUMBER_STEP
-            last += step if starts else 0
+            number = numbers[index]
+            starts = 0 < number - last <= _MAX_NUMBER_STEP
+            if starts and number > last + 1:
+                # No number is lost when the next one still comes before the others.
+                following = (n for n in numbers[index:] if n in (last + 1, number + 1))
+                starts = next(following, None) != last + 1
+            last = number if starts else last
         else:
             starts = _REFERENCE_START.match(line) is not None
         if starts or not entries:
@@ -1108,35 +1152,15 @@ def _flat_references(lines: list[str]) -> list[str]:
     return [_join_reference("\n".join(entry)) for entry in entries]
 
 
-def _marked_chars(page: Page) -> Iterator[tuple[int, dict[str, Any]]]:
-    """Yield the characters of marked content with its ID.
-
-    pdfplumber gives no ID to the text that follows a span inside marked content,
-    such as a tab. That text belongs to the content around the span.
-    """
-    outer = None
-    after_span = False
-    for char in page.chars:
-        mcid, tag = char.get("mcid"), char.get("tag")
-        if mcid is not None:
-            outer, after_span = mcid, False
-            yield mcid, char
-        elif tag == "Span":
-            after_span = True
-        elif tag is None and after_span and outer is not None:
-            yield outer, char
-        else:
-            outer = None
-
-
 def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Block]:
     tree = _structure(pdf)
     if not tree:
         return []
     chars: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
     for page in pdf.pages:
-        for mcid, char in _marked_chars(page):
-            chars[page.page_number, mcid].append(char)
+        for char in page.chars:
+            if char.get("mcid") is not None:
+                chars[page.page_number, char["mcid"]].append(char)
 
     blocks = []
     for node in _tagged_nodes(tree):
@@ -1303,6 +1327,8 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
     if not pdf.pages:
         msg = "PDF에 페이지가 없습니다."
         raise ValueError(msg)
+    for page in pdf.pages:
+        _read_layout(page)
     paper = PaperPDF(_cover_bibliography(pdf))
     lines_by_page = [page.extract_text_lines() for page in pdf.pages]
     previous: list[_Previous] = []
