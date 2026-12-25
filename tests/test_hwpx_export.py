@@ -993,16 +993,19 @@ def test_untagged_references_before_tagged_note(tmp_path: Path):
             (54, 700, "References"),
             (54, 680, "1. A. First title."),
             (54, 40, "Journal footer"),
+            (54, 810, "Running title"),
         ),
         _tagged_page(
             (54, 700, "2. B. Second title."),
             (54, 680, "Publisher note"),
             (54, 660, "Submit your manuscript here."),
+            (54, 810, "Running title"),
         ),
         structure=(
-            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R 12 0 R] >>",
             "<< /S /H2 /P 8 0 R /Pg 4 0 R /K 0 >>",
             "<< /S /P /P 8 0 R /Pg 4 0 R /K 2 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 3 >>",
             "<< /S /P /P 8 0 R /Pg 6 0 R /K [1 2] >>",
         ),
     )
@@ -1029,24 +1032,62 @@ def test_references_end_before_new_section(tmp_path: Path, heading: str):
     assert references == [text_key("1. Author contributions to science. Journal 1:2.")]
 
 
-def test_methods_page_header_is_not_part_of_last_reference(tmp_path: Path):
+def test_wrapped_author_contributions_in_a_reference(tmp_path: Path):
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. Lee A. Reporting"),
+            (64, 660, "author contributions."),
+            (64, 640, "J Ethics. 2019;4:1."),
+            (54, 620, "2. B. Second title."),
+        ),
+    )
+
+    assert references == [
+        text_key("1. Lee A. Reporting author contributions. J Ethics. 2019;4:1."),
+        text_key("2. B. Second title."),
+    ]
+
+
+@pytest.mark.parametrize(
+    ("heading", "banner", "tagged"),
+    [
+        ("STAR+METHODS", "OPEN ACCESS Article", False),
+        ("STAR METHODS:", "OPEN ACCESS Resource", False),
+        ("STAR+METHODS", "OPEN ACCESS Article", True),
+    ],
+)
+def test_methods_page_header_is_not_part_of_last_reference(
+    tmp_path: Path, heading: str, banner: str, tagged: bool
+):
+    structure = (
+        "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R 12 0 R 13 0 R] >>",
+        "<< /S /H2 /P 8 0 R /Pg 4 0 R /K 0 >>",
+        "<< /S /P /P 8 0 R /Pg 4 0 R /K 1 >>",
+        "<< /S /P /P 8 0 R /Pg 6 0 R /K 0 >>",
+        "<< /S /P /P 8 0 R /Pg 6 0 R /K 1 >>",
+        "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 2 >>",
+    )
     references = _references(
         tmp_path,
         _tagged_page((54, 700, "References"), (54, 680, "1. A. First title.")),
         _tagged_page(
             (94, 790, "ll"),
-            (77, 770, "OPEN ACCESS Article"),
-            (54, 740, "STAR+METHODS"),
+            (77, 770, banner),
+            (54, 740, heading),
             (54, 720, "KEY RESOURCES TABLE"),
         ),
+        structure=structure if tagged else (),
     )
 
     assert references == [text_key("1. A. First title.")]
 
 
-def test_tagged_title_and_abstract_after_references(tmp_path: Path):
-    references = _references(
-        tmp_path,
+def test_export_keeps_tagged_title_and_abstract_after_references(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
         _tagged_page((54, 700, "References"), (54, 680, "1. A. First title.")),
         _tagged_page(
             (54, 700, "Article title in English"),
@@ -1061,7 +1102,64 @@ def test_tagged_title_and_abstract_after_references(tmp_path: Path):
         ),
     )
 
-    assert references == [text_key("1. A. First title.")]
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    for path in (source, korean):
+        path.write_text(
+            "p.1\nReferences\n1. A. First title.\np.2\nArticle title in English\n"
+            "Abstract. Background and results.\n",
+            encoding="utf-8",
+        )
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    text = _text(section)
+    assert "1. A. First title." in text
+    assert "Article title in English" in text
+    assert "Abstract. Background and results." in text
+
+
+def test_publisher_note_below_the_second_column(tmp_path: Path):
+    entries = [f"{n}. A. Author, A Title (200{n}): {n}." for n in range(1, 8)]
+    places = [(54, y) for y in (600, 580, 560, 540)] + [
+        (320, y) for y in (660, 640, 620)
+    ]
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 680, "References"),
+            *((x, y, text) for (x, y), text in zip(places, entries, strict=True)),
+            (320, 580, "Publisher note"),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 8 >>",
+        ),
+    )
+
+    assert references == [text_key(entry) for entry in entries]
+
+
+def test_tagged_references_with_numbers_outside_the_tags(tmp_path: Path):
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First title."),
+            (54, 660, "2."),
+            (66, 660, "B. Second title."),
+            (54, 640, "3."),
+            (66, 640, "C. Third title."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 3 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 5 >>",
+        ),
+    )
+
+    assert references == [text_key("B. Second title."), text_key("C. Third title.")]
 
 
 def test_finds_a_references_heading_level_with_the_other_column(tmp_path: Path):
