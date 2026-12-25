@@ -779,6 +779,53 @@ def test_keeps_text_beside_a_list_inside_a_paragraph(tmp_path: Path):
     ]
 
 
+def test_reads_both_columns_below_a_centered_references_heading(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    entries = [f"{n}. A. Author, A Title of Work (200{n}): {n}." for n in range(1, 6)]
+    places = [(54, 680), (54, 660), (320, 680), (320, 660), (320, 640)]
+    _pages_pdf(
+        pdf,
+        _tagged_page(
+            (270, 700, "References"),
+            *((x, y, text) for (x, y), text in zip(places, entries, strict=True)),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R 10 0 R 11 0 R 12 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            *(f"<< /S /P /P 6 0 R /Pg 4 0 R /K {n} >>" for n in range(1, 6)),
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key(entry) for entry in entries
+    ]
+
+
+def test_reads_a_short_second_column_above_the_references_heading(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    body = "Some text of the article body."
+    _pages_pdf(
+        pdf,
+        _tagged_page(*((x, y, body) for x in (54, 320) for y in (700, 680, 660))),
+        _tagged_page(
+            (54, 100, "References"),
+            (54, 80, "1. A. First, Left Column (2001): 1."),
+            (320, 740, "2. B. Second, Right Column (2002): 2."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R] >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 1 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 2 >>",
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First, Left Column (2001): 1."),
+        text_key("2. B. Second, Right Column (2002): 2."),
+    ]
+
+
 def test_caption_beside_the_references_is_not_part_of_them(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     _pages_pdf(

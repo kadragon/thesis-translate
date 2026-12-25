@@ -1102,14 +1102,18 @@ def _reference_list(
             and (end is None or block.position < end.position)
         ]
 
-    second_columns = {
-        number: page.bbox[0] + _GUTTER_BAND[0] * (page.bbox[2] - page.bbox[0])
-        for number, (page, lines) in enumerate(
-            zip(pdf.pages, lines_by_page, strict=True), 1
-        )
-        if number in {start.position[0], end and end.position[0]}
-        and _gutter(page, lines, []) is not None
-    }
+    # The page of the heading can have too few lines on the right to show its columns,
+    # so look at the page before it too. A heading across both columns starts left of
+    # the middle, and the second column does not.
+    ends = {start.position[0], end.position[0] if end else start.position[0]}
+    second_columns = {}
+    if any(
+        _gutter(pdf.pages[number - 1], lines_by_page[number - 1], []) is not None
+        for number in ends | {max(1, start.position[0] - 1)}
+    ):
+        for number in ends:
+            left, _, right, _ = pdf.pages[number - 1].bbox
+            second_columns[number] = (left + right) / 2 - _GUTTER_SLACK
     blocks = _references_in_tag_order(tagged, start, end, second_columns)
     if blocks is None:
         blocks = between(tagged)
