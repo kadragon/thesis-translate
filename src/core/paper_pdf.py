@@ -80,7 +80,7 @@ _BACK_MATTER = re.compile(
     r"^(?:appendix|appendices|ap[eé]ndice|anexo|부록)"
     r"(?:\s+(?-i:[A-Z0-9]{1,4}))?(?:[.:](?:\s+.{1,100})?)?$"
     r"|^(?:about the authors?|author biographies|author note|"
-    r"supplement(?:ary material)?|"
+    r"supplement(?:ary material)?|supporting\s*information|"
     r"acknowledg(?:e)?ments?|data availability(?: statement)?|conflicts? of interest|"
     r"declaration of competing interest|funding)[:.]?$",
     re.IGNORECASE,
@@ -90,6 +90,7 @@ _FIGURE_CAPTION = re.compile(
     re.IGNORECASE,
 )
 _HEADING_MARKUP = re.compile(r"^#{1,3}\s+")
+_HEADING_TAGS = {"H1": 1, "H2": 2, "H3": 3}
 _PAGE_MARKER = re.compile(r"^p\.\d+$")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
 _REFERENCE_START = re.compile(
@@ -882,12 +883,37 @@ def _nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
         yield from _nodes(node.get("children", []))
 
 
-def _tag_text(
+class _Block(NamedTuple):
+    position: tuple[int, float]  # page number and top
+    left: float
+    text: str
+    heading: bool
+
+
+def _tagged_nodes(tree: list[dict[str, Any]]) -> Iterator[dict[str, Any]]:
+    """Yield headings, paragraphs and list items, each content once."""
+    for node in tree:
+        kind, children = node["type"], node.get("children", [])
+        # Some producers put a whole list in one paragraph.
+        parts = {"P": {"LI", *_HEADING_TAGS}, "LI": _HEADING_TAGS}.get(kind)
+        if kind in _HEADING_TAGS:
+            yield node
+        elif parts is None:
+            yield from _tagged_nodes(children)
+        elif any(child["type"] in parts for child in _nodes(children)):
+            yield {**node, "children": []}
+            yield from _tagged_nodes(children)
+        else:
+            yield node
+
+
+def _tag_columns(
     node: dict[str, Any],
     chars: dict[tuple[int, int], list[dict[str, Any]]],
     page_by_id: dict[int, int],
-) -> str:
-    grouped: dict[int, list[dict[str, Any]]] = defaultdict(list)
+) -> list[list[dict[str, Any]]]:
+    """Return the characters of a tag, split where its text goes on in a column."""
+    content = set()
     for span in _nodes([node]):
         page = span.get("page_number")
         for mcid in span.get("mcids", []):
@@ -896,8 +922,19 @@ def _tag_text(
             # that content ID is unique in the PDF.
             actual = page if (page, mcid) in chars else page_by_id.get(mcid)
             if actual is not None:
-                grouped[actual].extend(chars[actual, mcid])
-    return "\n".join(extract_text(grouped[page]) for page in sorted(grouped)).strip()
+                content.add((actual, mcid))
+    columns: list[list[dict[str, Any]]] = []
+    top = right = 0.0
+    # The IDs follow the text, also where a link or a hyphen has its own tag.
+    for char in (char for key in sorted(content) for char in chars[key]):
+        same_page = columns and columns[-1][0]["page_number"] == char["page_number"]
+        if same_page and (char["bottom"] > top or char["x0"] < right):
+            columns[-1].append(char)
+            top, right = min(top, char["top"]), max(right, char["x1"])
+        else:
+            columns.append([char])
+            top, right = char["top"], char["x1"]
+    return columns
 
 
 def _join_reference(text: str) -> str:
@@ -905,7 +942,7 @@ def _join_reference(text: str) -> str:
     return " ".join(text.split())
 
 
-def _flat_references(lines: Iterator[str]) -> list[str]:
+def _flat_references(lines: Iterable[str]) -> list[str]:
     entries: list[list[str]] = []
     for line in lines:
         if not entries or _REFERENCE_START.match(line):
@@ -915,9 +952,7 @@ def _flat_references(lines: Iterator[str]) -> list[str]:
     return [_join_reference("\n".join(entry)) for entry in entries]
 
 
-def _tagged_content(
-    pdf: pdfplumber.PDF, headings: dict[str, int]
-) -> list[tuple[tuple[int, float], str]]:
+def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Block]:
     # /K is optional in the structure tree root, but pdfplumber reads it unchecked.
     root = resolve1(pdf.doc.catalog.get("StructTreeRoot"))
     tree = pdf.structure_tree if root and "K" in root else []
@@ -931,32 +966,26 @@ def _tagged_content(
     counts = Counter(mcid for _, mcid in chars)
     page_by_id = {mcid: num for num, mcid in chars if counts[mcid] == 1}
 
-    paragraphs = []
-    for node in _nodes(tree):
-        kind = node["type"]
-        if kind not in {"P", "H1", "H2", "H3"}:
-            continue
-        text = _tag_text(node, chars, page_by_id)
+    blocks = []
+    for node in _tagged_nodes(tree):
+        columns = _tag_columns(node, chars, page_by_id)
+        text = "\n".join(extract_text(column) for column in columns).strip()
         if not text:
             continue
-        if kind != "P":
-            headings[text_key(text)] = int(kind[1])
-        elif num := node.get("page_number"):
-            positions = [
-                char["top"]
-                for mcid in node.get("mcids", [])
-                for char in chars.get((num, mcid), [])
-            ]
-            if positions:
-                paragraphs.append(((num, min(positions)), text))
-    return paragraphs
+        level = _HEADING_TAGS.get(node["type"])
+        if level:
+            headings[text_key(text)] = level
+        first = columns[0][0]
+        position = (first["page_number"], first["top"])
+        blocks.append(_Block(position, first["x0"], text, level is not None))
+    return blocks
 
 
 def _reference_list(
     pdf: pdfplumber.PDF,
     lines_by_page: list[list[dict[str, Any]]],
     metadata: Bibliography,
-    tagged: list[tuple[tuple[int, float], str]],
+    tagged: list[_Block],
 ) -> list[str]:
     # Use the last References heading so a table-of-contents entry does not
     # start the bibliography at the beginning of the article.
@@ -991,18 +1020,41 @@ def _reference_list(
         key for key, count in edge_text.items() if count > 1 or key.isdecimal()
     )
 
-    def entries(blocks: list[tuple[tuple[int, float], str]]) -> Iterator[str]:
-        return (
+    def entries(texts: Iterable[str]) -> list[str]:
+        return [
             text
-            for pos, text in blocks
-            if pos > start
-            and (end is None or pos < end)
-            and text_key(text) not in furniture
-            and not is_reference_heading(text)
-        )
+            for text in texts
+            if text_key(text) not in furniture and not is_reference_heading(text)
+        ]
 
-    tagged_entries = [_join_reference(text) for text in entries(tagged)]
-    return tagged_entries or _flat_references(entries(flat))
+    def in_span(position: tuple[int, float]) -> bool:
+        return position > start and (end is None or position < end)
+
+    # The tag tree keeps the order of columns, which positions do not.
+    heading = max(
+        (i for i, block in enumerate(tagged) if is_reference_heading(block.text)),
+        default=None,
+    )
+    if heading is None:
+        blocks = [block for block in tagged if in_span(block.position)]
+    else:
+        # It can also hold front matter, captions and running titles after the
+        # bibliography: skip earlier content, except a column to the right.
+        (page, top), left, _, _ = tagged[heading]
+        last_page = end[0] if end else len(pdf.pages)
+        following = [
+            block
+            for block in tagged[heading + 1 :]
+            if page <= block.position[0] <= last_page
+            and (block.position > (page, top) or block.left > left)
+        ]
+        blocks = list(
+            takewhile(lambda block: not follows_references(block.text), following)
+        )
+    tagged_entries = entries(block.text for block in blocks if not block.heading)
+    if tagged_entries:
+        return [_join_reference(text) for text in tagged_entries]
+    return _flat_references(entries(text for pos, text in flat if in_span(pos)))
 
 
 def _paper(pdf: pdfplumber.PDF) -> PaperPDF:

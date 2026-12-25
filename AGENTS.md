@@ -59,6 +59,8 @@ Updates (newest first, keep ~5).
 
 ## Updates
 
+- 2026-12-25: References come from the tag tree in tag order, also from lists (`L` > `LI`)
+  and from a column that starts above the heading; "Supporting Information" ends them.
 - 2026-12-10: `extract` drops edge lines repeated across pages and text inside detected
   table grids; `polish --commas` removes the comma after connective endings; one-font
   bold headings get group/leaf levels in HWPX; `deploy.sh --auto` retries a commit until
@@ -74,5 +76,3 @@ Updates (newest first, keep ~5).
   `<stem>_terms.json` to the glossary (`THESIS_TRANSLATE_GLOSSARY` honored); missing defaults skipped.
 - 2026-11-15: `terms-check FILE...` lists entries `load_terms` drops (same term, case-insensitive):
   a different translation is a conflict (exit 1), the same one a duplicate (INFO). Read-only.
-- 2026-11-12: Transient `getUpdates` failures (network errors, 5xx) log at INFO; WARNING from the
-  3rd in a row, or at once for a 4xx.

@@ -692,6 +692,65 @@ def test_reads_headings_and_references_from_the_structure_tree(tmp_path: Path):
     )
 
 
+def _tagged_page(*lines: tuple[int, int, str]) -> str:
+    return "".join(
+        f"/Span << /MCID {mcid} >> BDC BT /F1 10 Tf {x} {y} Td ({text}) Tj ET EMC\n"
+        for mcid, (x, y, text) in enumerate(lines)
+    )
+
+
+def test_reads_references_tagged_as_a_list_inside_a_paragraph(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    # The second column starts above the heading, so only the tag tree has the order.
+    # The tree also holds a caption of page 1 and a running title after the heading.
+    _pages_pdf(
+        pdf,
+        _tagged_page((54, 700, "Table 1. Scores")),
+        _tagged_page(
+            (54, 300, "References"),
+            (54, 280, "1."),
+            (70, 280, "A. First, Left Column 1 (2001): 1."),
+            (54, 100, "2."),
+            (70, 100, "B. Second, Both"),
+            (320, 740, "Columns 2 (2002): 2."),
+            (320, 720, "3."),
+            (336, 720, "C. Third, Right Column 3 (2003): 3."),
+            (320, 250, "Supporting Information"),
+            (320, 230, "Additional files are online."),
+            (54, 760, "Running title"),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot "
+            "/K [9 0 R 10 0 R 11 0 R 12 0 R 13 0 R 14 0 R 15 0 R] >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K [16 0 R 17 0 R] >>",
+            "<< /S /P /P 8 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 10 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 18 0 R >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 8 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 9 >>",
+            "<< /S /L /P 10 0 R /K 19 0 R >>",
+            "<< /S /L /P 10 0 R /K 20 0 R >>",
+            "<< /S /L /P 13 0 R /K 21 0 R >>",
+            "<< /S /LI /P 16 0 R /K [22 0 R 23 0 R] >>",
+            "<< /S /LI /P 17 0 R /K [24 0 R 25 0 R] >>",
+            "<< /S /LI /P 18 0 R /K [26 0 R 27 0 R] >>",
+            "<< /S /Lbl /P 19 0 R /Pg 6 0 R /K 1 >>",
+            "<< /S /LBody /P 19 0 R /Pg 6 0 R /K 2 >>",
+            "<< /S /Lbl /P 20 0 R /Pg 6 0 R /K 3 >>",
+            "<< /S /LBody /P 20 0 R /Pg 6 0 R /K [4 5] >>",
+            "<< /S /Lbl /P 21 0 R /Pg 6 0 R /K 6 >>",
+            "<< /S /LBody /P 21 0 R /Pg 6 0 R /K 7 >>",
+        ),
+    )
+
+    assert [text_key(entry) for entry in read_paper_pdf(pdf).references] == [
+        text_key("1. A. First, Left Column 1 (2001): 1."),
+        text_key("2. B. Second, Both Columns 2 (2002): 2."),
+        text_key("3. C. Third, Right Column 3 (2003): 3."),
+    ]
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.
