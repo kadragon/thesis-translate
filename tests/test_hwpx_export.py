@@ -609,11 +609,13 @@ def test_heading_levels_keep_tagged_levels():
     assert heading_levels(sources, "", headings, tagged=True) == [1, 2, 2, 0]
 
 
-def _pages_pdf(path: Path, *streams: str) -> None:
+def _pages_pdf(path: Path, *streams: str, structure: tuple[str, ...] = ()) -> None:
+    """Write one page per stream; the first structure object is the tag tree root."""
     first = 4  # object number of the first page; each page is followed by its stream
     kids = " ".join(f"{first + 2 * index} 0 R" for index in range(len(streams)))
+    root = f"/StructTreeRoot {first + 2 * len(streams)} 0 R " if structure else ""
     elements = [
-        b"<< /Type /Catalog /Pages 2 0 R >>",
+        f"<< /Type /Catalog /Pages 2 0 R {root}>>".encode(),
         f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
@@ -624,6 +626,7 @@ def _pages_pdf(path: Path, *streams: str) -> None:
             + f"/Contents {first + 2 * index + 1} 0 R >>".encode(),
             f"<< /Length {len(stream)} >>\nstream\n{stream}endstream".encode(),
         ]
+    elements += [obj.encode() for obj in structure]
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = []
     for index, obj in enumerate(elements, 1):
@@ -639,6 +642,54 @@ def _pages_pdf(path: Path, *streams: str) -> None:
 
 def _one_page_pdf(path: Path, stream: str) -> None:
     _pages_pdf(path, stream)
+
+
+_TAGGED_LINES = "".join(
+    f"/{tag} << /MCID {mcid} >> BDC BT /F1 12 Tf 54 {y} Td ({text}) Tj ET EMC\n"
+    for mcid, (tag, y, text) in enumerate(
+        [
+            ("H3", 740, "Small steps"),
+            ("H1", 700, "References"),
+            ("P", 680, "Example, J. Learning"),
+            ("P", 660, "to learn. Example Press."),
+        ]
+    )
+)
+
+
+def test_reads_a_structure_tree_without_children_as_untagged(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(pdf, _TAGGED_LINES, structure=("<< /Type /StructTreeRoot >>",))
+    untagged = tmp_path / "untagged.pdf"
+    _pages_pdf(untagged, _TAGGED_LINES)
+
+    paper = read_paper_pdf(pdf)
+
+    assert paper == read_paper_pdf(untagged)
+    assert not paper.tagged_headings
+
+
+def test_reads_headings_and_references_from_the_structure_tree(tmp_path: Path):
+    pdf = tmp_path / "paper.pdf"
+    _pages_pdf(
+        pdf,
+        _TAGGED_LINES,
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+            "<< /S /H3 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /H1 /P 6 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K [2 3] >>",
+        ),
+    )
+
+    paper = read_paper_pdf(pdf)
+
+    assert paper.tagged_headings
+    assert paper.headings == {text_key("Small steps"): 3, text_key("References"): 1}
+    (reference,) = paper.references
+    assert text_key(reference) == text_key(
+        "Example, J. Learning to learn. Example Press."
+    )
 
 
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
