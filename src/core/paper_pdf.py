@@ -1108,15 +1108,35 @@ def _flat_references(lines: list[str]) -> list[str]:
     return [_join_reference("\n".join(entry)) for entry in entries]
 
 
+def _marked_chars(page: Page) -> Iterator[tuple[int, dict[str, Any]]]:
+    """Yield the characters of marked content with its ID.
+
+    pdfplumber gives no ID to the text that follows a span inside marked content,
+    such as a tab. That text belongs to the content around the span.
+    """
+    outer = None
+    after_span = False
+    for char in page.chars:
+        mcid, tag = char.get("mcid"), char.get("tag")
+        if mcid is not None:
+            outer, after_span = mcid, False
+            yield mcid, char
+        elif tag == "Span":
+            after_span = True
+        elif tag is None and after_span and outer is not None:
+            yield outer, char
+        else:
+            outer = None
+
+
 def _tagged_content(pdf: pdfplumber.PDF, headings: dict[str, int]) -> list[_Block]:
     tree = _structure(pdf)
     if not tree:
         return []
     chars: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
     for page in pdf.pages:
-        for char in page.chars:
-            if (mcid := char.get("mcid")) is not None:
-                chars[page.page_number, mcid].append(char)
+        for mcid, char in _marked_chars(page):
+            chars[page.page_number, mcid].append(char)
 
     blocks = []
     for node in _tagged_nodes(tree):

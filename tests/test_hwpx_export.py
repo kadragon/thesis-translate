@@ -1126,6 +1126,26 @@ def test_reads_words_and_a_spaced_heading_without_space_characters(tmp_path: Pat
     assert read_paper_pdf(pdf).references == ["1. First, A. Title."]
 
 
+def test_keeps_tagged_text_after_a_span_inside_it(tmp_path: Path):
+    # InDesign writes the tab after the number as a span without an ID.
+    references = _references(
+        tmp_path,
+        "/H1 << /MCID 0 >> BDC BT /F1 10 Tf 54 700 Td (References) Tj ET EMC\n"
+        "/P << /MCID 1 >> BDC BT /F1 10 Tf 54 680 Td (1.) Tj "
+        "/Span << /ActualText (\\t) >> BDC ( ) Tj EMC "
+        "16 0 Td (A. First,) Tj 0 -20 Td (A title.) Tj ET EMC\n"
+        "/Artifact BMC BT /F1 10 Tf 54 640 Td (Footer) Tj ET EMC\n"
+        "BT /F1 10 Tf 54 620 Td (Text without a tag) Tj ET\n",
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R] >>",
+            "<< /S /H1 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 1 >>",
+        ),
+    )
+
+    assert references == [text_key("1. A. First, A title.")]
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.
