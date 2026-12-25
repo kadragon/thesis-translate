@@ -1204,6 +1204,27 @@ def test_continues_tables_from_a_page_with_two_columns(
             (),
             id="only-row-of-the-part-is-the-same",
         ),
+        pytest.param(
+            "Group Score A 10 B 20",
+            "Group Score A 10 C 30",
+            ["Group Score", "A 10", "B 20", "A 10", "C 30"],
+            (),
+            id="first-row-of-data-is-the-same",
+        ),
+        pytest.param(
+            "Group Score A -.45** B .20",
+            "Group Score A -.45** C .30",
+            ["Group Score", "A -.45**", "B .20", "A -.45**", "C .30"],
+            (),
+            id="first-row-of-data-is-the-same-without-a-leading-zero",
+        ),
+        pytest.param(
+            "Group Score - 2019 a b",
+            "Group Score - 2019 c d",
+            ["Group Score", "None 2019", "a b", "c d"],
+            ((0, 0, 1, 0),),
+            id="number-beside-a-cell-merged-downward",
+        ),
     ],
 )
 def test_repeated_header_rows_are_dropped_from_the_next_part(

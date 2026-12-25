@@ -67,6 +67,8 @@ REFERENCES = re.compile(
     r"^(?:references|bibliography|referencias|bibliograf[ií]a|referências|참고\s*문헌)\s*[:.]?$",
     re.IGNORECASE,
 )
+# A table cell that starts with a number, such as "12", "-.45**" or "< .001".
+_VALUE = re.compile(r"[<>=\u2264\u2265+\u2212\u2013(-]*\s*[.,]?\d")
 ABSTRACT = re.compile(r"^(?:abstract|resumen|resumo|초록|요약)\s*[:.]?$", re.IGNORECASE)
 _MAIN_HEADING = re.compile(
     r"^(?:introduction|introducci[oó]n|conclusions?|conclusi[oó]n(?:es)?|"
@@ -827,9 +829,23 @@ def _page_tables(
 
 
 def _repeated_rows(original: PaperTable, continuation: PaperTable) -> int:
-    """Count the rows at the top of a part that repeat the header of the table."""
-    pairs = zip(original.rows, continuation.rows, strict=False)
-    count = sum(1 for _ in takewhile(lambda pair: pair[0] == pair[1], pairs))
+    """Count the rows at the top of a part that repeat the header of the table.
+
+    The first row is a header when it repeats, and so are the rows that its merged
+    cells reach. Another row that repeats can be data when it holds a value.
+    """
+    reach = max(
+        (last for first, _, last, _ in continuation.spans if not first), default=0
+    )
+
+    def repeats(row: int) -> bool:
+        cells = continuation.rows[row]
+        return original.rows[row] == cells and (
+            row <= reach or not any(_VALUE.match(cell or "") for cell in cells)
+        )
+
+    shared = min(len(original.rows), len(continuation.rows))
+    count = sum(1 for _ in takewhile(repeats, range(shared)))
     # A part has a row of its own below a header of several rows.
     if count > 1 and count == len(continuation.rows):
         count -= 1
