@@ -1208,16 +1208,56 @@ def _references_in_tag_order(
     return [block for block in blocks[:stop] if not follows_references(block.text)]
 
 
+def _running_text(
+    pages: list[Page], lines_by_page: list[list[dict[str, Any]]]
+) -> set[str]:
+    """Return the text at the page edges that repeats, apart from the page number."""
+    pages_by_text: dict[tuple[str, ...], list[str]] = defaultdict(list)
+    for page, lines in zip(pages, lines_by_page, strict=True):
+        for line in lines:
+            if 0.06 * page.height <= line["top"] and (
+                line["bottom"] <= 0.92 * page.height
+            ):
+                continue
+            text = line["text"]
+            key = text_key(text)
+            pages_by_text[key,].append(key)
+            for number in re.finditer(r"\d+", text):
+                # The printed number goes up with the page, so their distance stays.
+                distance = str(int(number[0]) - page.page_number)
+                around = (
+                    text_key(text[: number.start()]),
+                    text_key(text[number.end() :]),
+                )
+                pages_by_text[*around, distance].append(key)
+    return {
+        key
+        for keys in pages_by_text.values()
+        for key in keys
+        if len(keys) > 1 or key.isdecimal()
+    }
+
+
 def _reference_list(
     pdf: pdfplumber.PDF,
     lines_by_page: list[list[dict[str, Any]]],
     metadata: Bibliography,
     tagged: list[_Block],
 ) -> list[str]:
+    furniture = {
+        text_key(value)
+        for value in (metadata.authors, metadata.publication, metadata.url)
+        if value
+    } | _running_text(pdf.pages, lines_by_page)
+    body_by_page = [
+        [line for line in lines if text_key(line["text"]) not in furniture]
+        for lines in lines_by_page
+    ]
+
     # Use the last References heading so a table-of-contents entry does not
     # start the bibliography at the beginning of the article.
     later_columns: dict[int, list[float]] = {}
-    lines = _column_blocks(pdf.pages, lines_by_page, later_columns)
+    lines = _column_blocks(pdf.pages, body_by_page, later_columns)
     if not lines:
         return []
     start = lines[0]
@@ -1226,21 +1266,6 @@ def _reference_list(
     if across:
         lines = [line for line in lines if line.position >= start.position]
     end = next((line for line in lines[1:] if follows_references(line.text)), None)
-
-    furniture = {
-        text_key(value)
-        for value in (metadata.authors, metadata.publication, metadata.url)
-        if value
-    }
-    edge_text = Counter(
-        text_key(line["text"])
-        for page, page_lines in zip(pdf.pages, lines_by_page, strict=True)
-        for line in page_lines
-        if line["top"] < 0.06 * page.height or line["bottom"] > 0.92 * page.height
-    )
-    furniture.update(
-        key for key, count in edge_text.items() if count > 1 or key.isdecimal()
-    )
 
     def entries(texts: Iterable[str]) -> list[str]:
         return [

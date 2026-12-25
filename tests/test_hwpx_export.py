@@ -1146,6 +1146,23 @@ def test_keeps_tagged_text_after_a_span_inside_it(tmp_path: Path):
     assert references == [text_key("1. A. First, A title.")]
 
 
+def test_running_text_with_a_page_number_is_not_a_reference(tmp_path: Path):
+    entry = "First, A. A title in a journal, 2001."
+    # The bottom line of the last page looks like a footer, but it stands once.
+    references = _references(
+        tmp_path,
+        _tagged_page((54, 700, "Text."), (54, 40, "Frontiers in Testing 11 site.org")),
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, entry),
+            (54, 40, "Frontiers in Testing 12 site.org"),
+        ),
+        _tagged_page((54, 700, "Journal 13, 45."), (54, 40, "Another journal 13.")),
+    )
+
+    assert references == [text_key(entry + "Journal 13, 45. Another journal 13.")]
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.
