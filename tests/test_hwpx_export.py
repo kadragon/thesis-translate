@@ -1399,6 +1399,44 @@ def test_number_repeated_in_the_same_column_is_an_error(tmp_path: Path, right: s
 
 
 _CONTINUED = r"Table 1 \(continued\)"
+_TALLER = _caption(310, 240, "Table 2. Right") + _boxed_grid(
+    310, 250, 550, 700, "J K e f"
+)
+
+
+@pytest.mark.parametrize(
+    "pages",
+    [
+        pytest.param(
+            [
+                _caption(50, 90, "Table 1. Top")
+                + _boxed_grid(50, 100, 290, 200, "H I a b")
+            ],
+            id="new-table",
+        ),
+        pytest.param(
+            [
+                _LEFT,
+                _caption(50, 30, _CONTINUED) + _boxed_grid(50, 40, 290, 140, "H I x y"),
+            ],
+            id="continued-part",
+        ),
+        pytest.param(
+            [_LEFT, _boxed_grid(50, 40, 290, 140, "H I x y")], id="captionless-part"
+        ),
+    ],
+)
+def test_number_repeated_in_the_same_column_beside_a_taller_grid_is_an_error(
+    tmp_path: Path, pages: list[str]
+):
+    pdf = tmp_path / "paper.pdf"
+    other = _caption(50, 390, "Table 1. Other") + _boxed_grid(
+        50, 400, 290, 500, "L M c d"
+    )
+    _pages_pdf(pdf, *pages[:-1], pages[-1] + _TALLER + other)
+
+    with pytest.raises(ValueError, match="표 1 번호가 중복"):
+        read_paper_pdf(pdf)
 
 
 @pytest.mark.parametrize(

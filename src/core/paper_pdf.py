@@ -738,18 +738,23 @@ def _page_tables(
             for _, table, other_marked in parts[number]
         )
 
-    def below_part(grid: Table, original: PaperTable) -> bool:
-        return any(
-            _same_column(box, grid.bbox)
-            and (
-                table.number == original.number
+    def read_boxes(number: str) -> list[Box]:
+        original = continuing.get(number)
+        return [
+            box
+            for box, _, table in found
+            if (
+                table.number == number
                 if table.number
                 else original is not None
                 and _continued_table(box, table.rows[0], previous, paired=False)
                 is original
             )
-            for box, _, table in found
-        )
+        ]
+
+    def only_in_column(grid: Table, number: str) -> bool:
+        boxes = read_boxes(number)
+        return bool(boxes) and all(_same_column(box, grid.bbox) for box in boxes)
 
     for grid in grids:
         left, top, right, bottom = grid.bbox
@@ -763,6 +768,7 @@ def _page_tables(
         # on from the previous page or the other column: it says so, or repeats
         # the caption or the header. A third grid with the number of a table that
         # starts on this page and has two parts is an error, so it stays a match.
+        # So does a number that this page has only in this grid's own column.
         beside = earlier[-1][3] if earlier else page.bbox[1]
         above = [
             (line, match)
@@ -781,6 +787,7 @@ def _page_tables(
                 and match[1] in numbers
                 and (match[1] in continuing or len(parts[match[1]]) < _MAX_PAGE_PARTS)
                 and not goes_on(grid, match)
+                and not only_in_column(grid, match[1])
             )
         ]
         earlier.append(grid.bbox)
@@ -790,7 +797,14 @@ def _page_tables(
             number, caption = match[1], match[2] or ""
             original = continuing.get(number)
             if (
-                _restarts(grid, match, original, below_part=below_part(grid, original))
+                _restarts(
+                    grid,
+                    match,
+                    original,
+                    below_part=any(
+                        _same_column(box, grid.bbox) for box in read_boxes(number)
+                    ),
+                )
                 if original
                 else number in numbers and not goes_on(grid, match)
             ):
