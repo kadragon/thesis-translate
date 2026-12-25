@@ -1016,6 +1016,59 @@ def test_untagged_references_before_tagged_note(tmp_path: Path):
     ]
 
 
+def test_untagged_references_before_tagged_note_heading(tmp_path: Path):
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 700, "References"),
+            (54, 680, "1. A. First title."),
+            (54, 660, "2. B. Second title."),
+            (54, 620, "Publisher note"),
+            (54, 600, "Springer Nature remains neutral."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [7 0 R 8 0 R 9 0 R] >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 0 >>",
+            "<< /S /H2 /P 6 0 R /Pg 4 0 R /K 3 >>",
+            "<< /S /P /P 6 0 R /Pg 4 0 R /K 4 >>",
+        ),
+    )
+
+    assert references == [
+        text_key("1. A. First title."),
+        text_key("2. B. Second title."),
+    ]
+
+
+def test_running_header_tagged_as_a_heading_keeps_the_references(tmp_path: Path):
+    references = _references(
+        tmp_path,
+        _tagged_page(
+            (54, 810, "Running title"),
+            (54, 700, "References"),
+            (54, 680, "1. A. First title."),
+        ),
+        _tagged_page(
+            (54, 810, "Running title"),
+            (54, 700, "2. B. Second title."),
+            (54, 660, "Publisher note"),
+            (54, 640, "Springer Nature remains neutral."),
+        ),
+        structure=(
+            "<< /Type /StructTreeRoot /K [9 0 R 10 0 R 11 0 R 12 0 R] >>",
+            "<< /S /H2 /P 8 0 R /Pg 4 0 R /K 1 >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 0 >>",
+            "<< /S /H2 /P 8 0 R /Pg 6 0 R /K 2 >>",
+            "<< /S /P /P 8 0 R /Pg 6 0 R /K 3 >>",
+        ),
+    )
+
+    assert references == [
+        text_key("1. A. First title."),
+        text_key("2. B. Second title."),
+    ]
+
+
 @pytest.mark.parametrize("heading", ["Author contributions", "License and Terms"])
 def test_references_end_before_new_section(tmp_path: Path, heading: str):
     references = _references(
