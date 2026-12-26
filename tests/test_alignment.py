@@ -147,6 +147,14 @@ def test_find_percent_unit_mismatches(source_text, translation_text, expected):
 @pytest.mark.parametrize(
     ("source", "translation", "missing"),
     [
+        ("Table 3\u20131 shows results.", "표 3-1은 결과를 제시한다.", ""),
+        ("Table 3-1.", "표 3\u20131.", ""),
+        ("Table 3\u20111.", "표 3-1.", ""),
+        ("Fig. 1-3 show results.", "그림 1~3은 결과를 제시한다.", ""),
+        ("Fig. 1\u20133.", "그림 1-3.", ""),
+        ("Table I-1 and Table III.2.", "표 I-1과 표 III.2.", ""),
+        ("Table III.2.", "표 III.3.", "표 III.2"),
+        ("Table 1 \u2014 2024 results", "표 1. 2024년 결과", ""),
         ("Table 3.1.", "표 3-1.", "표 3.1"),
         ("Table 3-1.", "표 3-10.", "표 3-1"),
         ("Figure 3.", "그림 3.1.", "그림 3"),

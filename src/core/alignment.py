@@ -27,12 +27,14 @@ _PERCENT_EXPRESSION = re.compile(
     r"|%|퍼센트|percent\b)",
     re.IGNORECASE,
 )
+_REFERENCE_SUFFIX = r"(?:[.-]\d+)*+"
+# Treat typographic dashes and the Korean range separator as equivalent.
+_REFERENCE_DASH = re.compile(r"[~\u2010-\u2014\u2212]")
 # Capture the plural suffix separately: "Figures 1-3" denotes a range.
-_REFERENCE_NUMBER = r"\d+(?:[.-]\d+)*+"
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
-    (re.compile(rf"\b(?i:fig(?:ure)?(s?))\.?\s*({_REFERENCE_NUMBER})"), "그림"),
-    (re.compile(rf"\b(?i:table(s?))\s+({_REFERENCE_NUMBER}|[IVXLC]+)\b"), "표"),
+    (re.compile(rf"\b(?i:fig(?:ure)?(s?))\.?\s*(\d+{_REFERENCE_SUFFIX})"), "그림"),
+    (re.compile(rf"\b(?i:table(s?))\s+((?:\d+|[IVXLC]+){_REFERENCE_SUFFIX})\b"), "표"),
 )
 
 
@@ -188,14 +190,16 @@ def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> lis
     """
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
+        source_refs = _REFERENCE_DASH.sub("-", src)
+        translated_refs = _REFERENCE_DASH.sub("-", dst)
         for pattern, korean in _FIGURE_REFS:
             missing: dict[str, None] = {}
-            for plural, identifier in pattern.findall(src):
+            for plural, identifier in pattern.findall(source_refs):
                 # Check the first reference of a range even if its dash changes.
                 number = identifier.partition("-")[0] if plural else identifier
                 continuation = r"\.\d" if plural else r"[.-]\d"
                 ref = rf"{korean}\s*{re.escape(number)}(?![\dIVXLC]|{continuation})"
-                if not re.search(ref, dst):
+                if not re.search(ref, translated_refs):
                     missing[number] = None
             found.extend(
                 f"{label} #{index}: {korean} {number} 없음: {src[:60]}"
