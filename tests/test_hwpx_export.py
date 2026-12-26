@@ -522,6 +522,36 @@ def test_continued_table_notes(tmp_path: Path, first_note: str, expected: str) -
     assert texts[texts.index("표 1. 계획") + 2 :] == [expected]
 
 
+@pytest.mark.parametrize("with_prose", [False, True])
+def test_consecutive_notes_on_table_parts(
+    inputs: tuple[Path, Path, Path], *, with_prose: bool
+) -> None:
+    pdf, source, korean = inputs
+    _pdf(pdf, second_page="Table 1 (continued).")
+    source.write_text(
+        source.read_text(encoding="utf-8")
+        + "Source: Kim.\np.453\nTable 1 (continued).\nNote. All steps.\nSource: Lee.\n"
+        + ("More prose." if with_prose else ""),
+        encoding="utf-8",
+    )
+    korean.write_text(
+        korean.read_text(encoding="utf-8")
+        + "출처: Kim.\np.453\n표 1 (계속).\n주. 모든 단계.\n출처: Lee.\n"
+        + ("이어지는 본문." if with_prose else ""),
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    after = texts[texts.index("표 1. 학습 계획") + 2 : texts.index("참고문헌")]
+    expected = ["주. 표의 출처. Kim. 모든 단계. Lee."]
+    if with_prose:
+        expected.extend(["[p.453]", "이어지는 본문."])
+    assert after == expected
+
+
 def test_cli_returns_a_readable_error_for_malformed_pdfs(
     inputs: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:

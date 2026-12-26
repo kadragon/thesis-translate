@@ -521,13 +521,13 @@ def _table_notes(
     notes: dict[str, list[str]] = {}
     consumed: set[int] = set()
     for index, number in captions.items():
-        if index + 1 == len(blocks):
-            continue
-        source, text, _ = blocks[index + 1]
-        if TABLE_NOTE.fullmatch(source):
+        for position in range(index + 1, len(blocks)):
+            source, text, _ = blocks[position]
+            if not TABLE_NOTE.fullmatch(source):
+                break
             translated = TABLE_NOTE.fullmatch(text)
             notes.setdefault(number, []).append(translated[1] if translated else text)
-            consumed.add(index + 1)
+            consumed.add(position)
     return {
         number: " ".join(dict.fromkeys(parts)) for number, parts in notes.items()
     }, consumed
