@@ -15,14 +15,23 @@ WAIT_SECONDS="${DEPLOY_WAIT_SECONDS:-18000}"
 POLL_SECONDS=60
 
 bot_running() {
-  [ -n "$(docker compose ps -q --status running thesis-bot)" ]
+  # These functions run in conditionals, where errexit does not apply.
+  local container
+  container=$(docker compose ps -q --status running thesis-bot) || exit 1
+  [ -n "$container" ]
 }
 
 job_running() {
   # The bot gives each running job /jobs/<id> and removes it when the job ends;
   # queued jobs start right after, so an empty /jobs means an idle bot.
   bot_running || return 1
-  [ -n "$(docker compose exec -T thesis-bot ls -A /jobs)" ]
+  local jobs
+  if ! jobs=$(docker compose exec -T thesis-bot ls -A /jobs); then
+    # A crash between ps and exec leaves no job to protect.
+    bot_running || return 1
+    exit 1
+  fi
+  [ -n "$jobs" ]
 }
 
 ci_passed() {
@@ -57,12 +66,19 @@ main() {
       echo "CI가 아직 통과하지 않아 배포를 미룹니다: ${target:0:7}"
       exit 0
     fi
-    if job_running; then
-      echo "번역 작업이 진행 중이라 배포를 미룹니다: ${target:0:7}"
-      exit 0
-    fi
   fi
   git merge --ff-only "$target"
+  # A local branch ahead of the target also satisfies --ff-only.
+  if [ "$(git rev-parse HEAD)" != "$target" ]; then
+    echo "로컬 main이 배포 대상과 달라 배포를 중단합니다." >&2
+    exit 1
+  fi
+
+  # The target may repair a broken Compose file in the previous checkout.
+  if $auto && job_running; then
+    echo "번역 작업이 진행 중이라 배포를 미룹니다: ${target:0:7}"
+    exit 0
+  fi
 
   # Compose bind-mounts glossary.json; a missing source would be created as a directory.
   # Jobs read it as their own UID: readable by all, writable only by its owner.
