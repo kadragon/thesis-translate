@@ -23,14 +23,18 @@ _MIN_SOURCE_CHARS = 150
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?")
 _PERCENT_EXPRESSION = re.compile(
     rf"(?<!\d)(?P<number>[+\-\u2212]?(?:{_NUMBER.pattern}|\.\d+))\s*"
-    r"(?:(?P<point>%p(?![a-z])|percentage\s+points?\b|(?:%|퍼센트)\s*포인트)"
+    r"(?:(?P<point>(?:%|퍼센트)p(?![a-z])|percentage\s+points?\b"
+    r"|(?:%|퍼센트)\s*포인트)"
     r"|%|퍼센트|percent\b)",
     re.IGNORECASE,
 )
 _REFERENCE_SUFFIX = r"(?:[.-]\d+)*+"
-# Distinguish hyphens in identifiers from dashes used to express ranges.
-_REFERENCE_SEPARATORS = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212", "--~~~~")
-_RANGE_START = re.compile(r"\s*~\s*\d")
+# Only attach a letter to a numeric component, never to a Roman word prefix.
+_TABLE_LETTER = r"(?:(?<=\d)[A-Za-z])?"
+# A compact en dash can be part of an identifier just like a hyphen.
+_REFERENCE_SEPARATORS = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212", "--~-~~")
+_CONNECTOR = r"(?:and|or|to|through)"
+_RANGE_START = re.compile(rf"(?:\s*[-~,]\s*|\s+{_CONNECTOR}\s+)(?:\d|[IVXLC]+\b)")
 # Capture the plural suffix separately: "Figures 1-3" denotes a range.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
@@ -39,14 +43,21 @@ _FIGURE_REFS = (
             # A period after the full word can start a new sentence ("figure. I").
             r"\b(?!(?i:figures?)\.\s*[IVXLC])"
             # In "the figures I drew" and "a figure I've drawn", I is a pronoun.
-            r"(?!figures?\s+I(?:\s+[a-z]|['\u2019][a-z]))"
+            # "figures I and II" starts a list, even with a lowercase connector.
+            r"(?!figures?\s+I"
+            rf"(?!\s+{_CONNECTOR}\s+[IVXLC]+\b)(?:\s+[a-z]|['\u2019][a-z]))"
             r"(?i:fig(?:ure)?(s?))\.?\s*"
             # Keep compact Fig.2a labels. Roman numerals need a separator.
             rf"(\d+{_REFERENCE_SUFFIX}|(?<=[.\s])[IVXLC]+{_REFERENCE_SUFFIX}\b)"
         ),
         "그림",
     ),
-    (re.compile(rf"\b(?i:table(s?))\s+((?:\d+|[IVXLC]+){_REFERENCE_SUFFIX})\b"), "표"),
+    (
+        re.compile(
+            rf"\b(?i:table(s?))\s+((?:\d+|[IVXLC]+){_REFERENCE_SUFFIX}{_TABLE_LETTER})\b"
+        ),
+        "표",
+    ),
 )
 
 
@@ -212,8 +223,15 @@ def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> lis
                 number = identifier.partition("-")[0] if plural else identifier
                 is_range = plural or _RANGE_START.match(source_refs, match.end())
                 continuation = r"\.\d" if is_range else r"[.-]\d"
-                literal = re.escape(number).replace(r"\-", r"(?:-|\s*~\s*)")
-                ref = rf"{korean}\s*{literal}(?![\dIVXLC]|{continuation})"
+                literal = re.escape(number).replace(r"\-", r"\s*[-~]\s*")
+                # Accept an expanded en-dash range only with an explicit list cue.
+                if "\u2013" in src[match.start(2) : match.end(2)] and "-" in number:
+                    first = re.escape(number.partition("-")[0])
+                    cue = rf"\s*(?:,|와|과|및|부터)\s*(?:{korean}\s*)?\d"
+                    literal = rf"(?:{literal}|{first}(?={cue}))"
+                # Compact figure panels (Fig.2a) still compare by number only.
+                suffix = r"[\dA-Za-z]" if korean == "표" else r"[\dIVXLC]"
+                ref = rf"{korean}\s*{literal}(?!{suffix}|{continuation})"
                 if not re.search(ref, translated_refs):
                     missing[number] = None
             found.extend(
