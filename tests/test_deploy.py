@@ -214,3 +214,41 @@ def test_deploy_recovers_after_bot_or_config_failure(server, condition):
 
     assert _deploy(checkout, env).returncode == 0
     assert _calls(state) == ["build", "up"]
+
+
+def test_bot_build_excludes_paper_exports(tmp_path: Path) -> None:
+    """Exercise Docker's ignore rules without sending the checkout to the builder."""
+    if (
+        not shutil.which("docker")
+        or subprocess.run(
+            ["docker", "info"], capture_output=True, check=False, timeout=15
+        ).returncode
+    ):
+        pytest.skip("requires a running Docker daemon")
+
+    context = tmp_path / "context"
+    context.mkdir()
+    shutil.copyfile(SCRIPT.parents[1] / ".dockerignore", context / ".dockerignore")
+    (context / "main.py").touch()
+    artifacts = (
+        "paper.pdf",
+        "paper_ko.txt",
+        "paper_terms.json",
+        "paper_review.md",
+        "paper_ko.hwpx",
+        "paper_tables.json",
+        "paper_tables_ko.json",
+    )
+    for name in artifacts:
+        (context / name).touch()
+
+    result = tmp_path / "result"
+    subprocess.run(
+        ["docker", "build", "-f", "-", "--output", f"type=local,dest={result}", "."],
+        cwd=context,
+        input=b"FROM scratch\nCOPY . .\n",
+        check=True,
+        timeout=60,
+    )
+    assert (result / "main.py").is_file()
+    assert not [name for name in artifacts if (result / name).exists()]
