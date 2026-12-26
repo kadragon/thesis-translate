@@ -30,11 +30,13 @@ _PERCENT_EXPRESSION = re.compile(
 )
 _REFERENCE_SUFFIX = r"(?:[.-]\d+)*+"
 # Only attach a letter to a numeric component, never to a Roman word prefix.
-_TABLE_LETTER = r"(?:(?<=\d)[A-Za-z])?"
+_TABLE_END = r"(?:(?<=\d)(?:[A-Za-z]\b|\([A-Za-z]\))|\b)"
 # A compact en dash can be part of an identifier just like a hyphen.
-_REFERENCE_SEPARATORS = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212", "--~-~~")
-_CONNECTOR = r"(?:and|or|to|through)"
-_RANGE_START = re.compile(rf"(?:\s*[-~,]\s*|\s+{_CONNECTOR}\s+)(?:\d|[IVXLC]+\b)")
+_REFERENCE_SEPARATORS = str.maketrans(
+    "\u2010\u2011\u2012\u2013\u2014\u2212\u223c\u301c\uff5e", "--~-~~~~~"
+)
+_RANGE_START = re.compile(r"(?:\s*[-~]\s*|\s+(?i:to|through)\s+)(?:\d|[IVXLC]+\b)")
+_LIST_ITEM = re.compile(r"\s*(?:,\s*(?:and\b)?|and\b|&)\s*(\d+)\b", re.IGNORECASE)
 # Capture the plural suffix separately: "Figures 1-3" denotes a range.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
@@ -45,7 +47,8 @@ _FIGURE_REFS = (
             # In "the figures I drew" and "a figure I've drawn", I is a pronoun.
             # "figures I and II" starts a list, even with a lowercase connector.
             r"(?!figures?\s+I"
-            rf"(?!\s+{_CONNECTOR}\s+[IVXLC]+\b)(?:\s+[a-z]|['\u2019][a-z]))"
+            r"(?!\s+(?:and|or|to|through)\s+[IVXLC]+\b)"
+            r"(?:\s+[a-z]|['\u2019][a-z]))"
             r"(?i:fig(?:ure)?(s?))\.?\s*"
             # Keep compact Fig.2a labels. Roman numerals need a separator.
             rf"(\d+{_REFERENCE_SUFFIX}|(?<=[.\s])[IVXLC]+{_REFERENCE_SUFFIX}\b)"
@@ -54,7 +57,7 @@ _FIGURE_REFS = (
     ),
     (
         re.compile(
-            rf"\b(?i:table(s?))\s+((?:\d+|[IVXLC]+){_REFERENCE_SUFFIX}{_TABLE_LETTER})\b"
+            rf"\b(?i:table(s?))\s+((?:\d+|[IVXLC]+){_REFERENCE_SUFFIX}{_TABLE_END})"
         ),
         "표",
     ),
@@ -206,6 +209,38 @@ def find_percent_unit_mismatches(
     return found
 
 
+def _list_end(source: str, pos: int, first: str) -> str | None:
+    """Only consecutive labels can collapse into a hyphenated range."""
+    if not first.isdecimal():
+        return None
+    previous = first
+    while item := _LIST_ITEM.match(source, pos):
+        current = item[1]
+        try:
+            consecutive = int(current) == int(previous) + 1
+        except ValueError:  # Extracted digit runs can exceed Python's conversion limit.
+            break
+        if not consecutive:
+            break
+        previous, pos = current, item.end()
+    return previous if previous != first else None
+
+
+def _reference_literal(number: str, korean: str, en_dash: bool) -> str:
+    number = number.replace("(", "").replace(")", "")
+    separator = rf"\s*[-~]\s*(?:{korean}\s*)?"
+    literal = re.escape(number).replace(r"\-", separator)
+    if korean == "표" and re.search(r"\d[A-Za-z]$", number):
+        letter = f"(?i:{number[-1]})"
+        literal = rf"{literal[:-1]}(?:{letter}|\({letter}\))"
+    if en_dash and "-" in number:
+        # Expanded ranges can repeat the label, including its surrounding brackets.
+        first = re.escape(number.partition("-")[0])
+        cue = rf"[\]>]?\s*(?:,|·|와|과|및|부터|에서|내지)\s*[\[<]?(?:{korean}\s*)?\d"
+        literal = rf"(?:{literal}|{first}(?={cue}))"
+    return literal
+
+
 def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> list[str]:
     """Return blocks where ``Figure N``/``Table N`` lacks ``그림 N``/``표 N``.
 
@@ -223,12 +258,12 @@ def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> lis
                 number = identifier.partition("-")[0] if plural else identifier
                 is_range = plural or _RANGE_START.match(source_refs, match.end())
                 continuation = r"\.\d" if is_range else r"[.-]\d"
-                literal = re.escape(number).replace(r"\-", r"\s*[-~]\s*")
-                # Accept an expanded en-dash range only with an explicit list cue.
-                if "\u2013" in src[match.start(2) : match.end(2)] and "-" in number:
-                    first = re.escape(number.partition("-")[0])
-                    cue = rf"\s*(?:,|와|과|및|부터)\s*(?:{korean}\s*)?\d"
-                    literal = rf"(?:{literal}|{first}(?={cue}))"
+                original = src[match.start(2) : match.end(2)]
+                literal = _reference_literal(number, korean, "\u2013" in original)
+                if not is_range and (
+                    end := _list_end(source_refs, match.end(), number)
+                ):
+                    literal += rf"(?:-{end})?"
                 # Compact figure panels (Fig.2a) still compare by number only.
                 suffix = r"[\dA-Za-z]" if korean == "표" else r"[\dIVXLC]"
                 ref = rf"{korean}\s*{literal}(?!{suffix}|{continuation})"
