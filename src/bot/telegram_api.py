@@ -86,6 +86,10 @@ class TelegramClient:
             dest.open("wb") as out,
         ):
             shutil.copyfileobj(response, out)
+            # HTTPResponse.read(size) can reach EOF with Content-Length bytes left.
+            if response.length:
+                msg = f"Telegram 파일 다운로드 중단: {response.length}바이트 부족"
+                raise OSError(msg)
 
     def send_document(self, chat_id: int, path: Path, caption: str) -> None:
         boundary = uuid4().hex

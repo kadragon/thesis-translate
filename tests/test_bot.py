@@ -4,8 +4,8 @@ import io
 import json
 import logging
 from email.message import Message
-from http.client import RemoteDisconnected
-from unittest.mock import patch
+from http.client import HTTPResponse, RemoteDisconnected
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -19,6 +19,8 @@ from src.bot.handler import (
     TOO_LARGE,
     handle_update,
 )
+from src.bot.intake import DOWNLOAD_FAILED, Intake
+from src.bot.jobs import JobQueue
 from src.bot.main import (
     POLL_FAILURE_WARN_AFTER,
     POLL_TIMEOUT_SECONDS,
@@ -455,11 +457,41 @@ def test_client_short_calls_use_request_timeout():
     assert [c.kwargs["timeout"] for c in urlopen.call_args_list] == [30, 30]
 
 
-def test_client_download_file_writes_bytes(tmp_path):
+def _pdf_response(length):
+    header = b"" if length is None else f"Content-Length: {length}\r\n".encode()
+    sock = Mock()
+    sock.makefile.return_value = io.BytesIO(
+        b"HTTP/1.1 200 OK\r\n" + header + b"\r\n%PDF-1.7 body"
+    )
+    response = HTTPResponse(sock)
+    response.begin()
+    return response
+
+
+def test_truncated_pdf_download_is_discarded(tmp_path):
+    client = TelegramClient("t0k")
+    queue = JobQueue(lambda _job: None)
+    inbox = tmp_path / "inbox"
+    intake = Intake(
+        client, queue, inbox=inbox, workdir=tmp_path, count_pages=lambda _: None
+    )
+    with (
+        patch.object(client, "get_file", return_value="documents/a.pdf"),
+        patch("src.bot.telegram_api.urlopen", return_value=_pdf_response(12000)),
+    ):
+        reply = intake.accept(OWNER, {"file_id": "F1", "file_name": "a.pdf"})
+
+    assert reply == DOWNLOAD_FAILED
+    assert queue.pending() == []
+    assert not (inbox / "a.pdf").exists()
+
+
+@pytest.mark.parametrize("length", [None, len(b"%PDF-1.7 body")])
+def test_client_download_file_writes_bytes(tmp_path, length):
     dest = tmp_path / "a.pdf"
 
     with patch(
-        "src.bot.telegram_api.urlopen", return_value=io.BytesIO(b"%PDF-1.7 body")
+        "src.bot.telegram_api.urlopen", return_value=_pdf_response(length)
     ) as urlopen:
         TelegramClient("t0k").download_file("documents/a.pdf", dest)
 
