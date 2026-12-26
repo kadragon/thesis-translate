@@ -88,6 +88,24 @@ def test_extract_refuses_to_overwrite_existing_input(tmp_path):
     assert out.read_text(encoding="utf-8") == "cleaned by hand"
 
 
+def test_extract_preserves_file_created_during_extraction(tmp_path, caplog):
+    out = tmp_path / "paper_en.txt"
+
+    def read_pdf(*_args, **_kwargs):
+        out.write_text("cleaned by hand", encoding="utf-8")
+        return "Body."
+
+    with (
+        patch("src.main.configure_logging"),
+        patch("src.core.pdf_extractor.extract_pdf_text", side_effect=read_pdf),
+    ):
+        code = main(["extract", "paper.pdf", "-o", str(out)])
+
+    assert code == 1
+    assert out.read_text(encoding="utf-8") == "cleaned by hand"
+    assert "--force" in caplog.text
+
+
 def test_extract_overwrites_with_force(tmp_path):
     out = tmp_path / "in.txt"
     out.write_text("old", encoding="utf-8")
