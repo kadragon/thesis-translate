@@ -113,6 +113,13 @@ def test_find_number_mismatches_ignores_spelled_out_numbers_written_as_digits():
     ("source_text", "translation_text", "expected"),
     [
         ("Rose 5 percentage points.", "5% 올랐다.", ["5 percentage points → 5%"]),
+        ("Rose 5 percentage points.", "5퍼센트p 올랐다.", []),
+        ("Rose 5 percent.", "5퍼센트p 올랐다.", ["5 percent → 5퍼센트p"]),
+        (
+            "Rose 5 percentage points.",
+            "5퍼센트 올랐다.",
+            ["5 percentage points → 5퍼센트"],
+        ),
         ("Rose 5 percentage points.", "5%p 올랐다.", []),
         ("Rose 1 percentage point.", "1퍼센트포인트 올랐다.", []),
         ("Rose 5 percentage points.", "5%포인트 올랐다.", []),
@@ -161,6 +168,50 @@ def test_find_percent_unit_mismatches(source_text, translation_text, expected):
         ("Figure 1 to 3 show", "그림 1~3은", ""),
         ("Table 1, 2 and 3 show", "표 1~3은", ""),
         ("Fig. 1 \u2013 3 show", "그림 1-3은", ""),
+        ("Table 3.1a shows results.", "표 4.1a는 결과를 보여 준다.", "표 3.1a"),
+        ("Table 3.1a.", "표 3.1은", "표 3.1a"),
+        ("Table 3.1a.", "표 3.1a는", ""),
+        ("Table 3.1a.", "표 3.1ab는", "표 3.1a"),
+        ("Table 3.1.", "표 3.1a는", "표 3.1"),
+        ("Fig. 1\u20133 show", "그림 1부터 3까지", ""),
+        ("Fig. 1\u20133 show", "그림 1, 그림 2, 그림 3은", ""),
+        ("Table I-1a.", "표 II-1a.", "표 I-1a"),
+        ("Table I-1a.", "표 I-1a를", ""),
+        ("Table 3.1shows results.", "결과.", ""),
+        ("Figure 1 to 3 show", "그림 1-3은", ""),
+        ("Table 1, 2 and 3 show", "표 1-3은", ""),
+        ("Table 1 and 2 show", "표 1-2는", ""),
+        ("Table 1 & 2 show", "표 1\u20132는", ""),
+        ("Table 1, 2, and 3 show", "표 1-3은", ""),
+        ("In Table 1, 20 students", "표 1-3에서 20명", "표 1"),
+        ("Table 2 and 5 were", "표 2-5는", "표 2"),
+        ("Table 2 or 3", "표 2-3", "표 2"),
+        ("Table 1 and 2", "표 1-4", "표 1"),
+        ("Table 2a shows", "표 2A는", ""),
+        ("Table 2(a) shows", "표 2a는", ""),
+        ("Table 3\u20131", "표 3~표 2", "표 3-1"),
+        ("Table 1, " + "2" * 4400, "표 1", ""),
+        ("Table 3.1a shows", "표 3.1(a)는", ""),
+        ("Table I-1a shows", "표 I-1(b)는", "표 I-1a"),
+        ("Table 1\u20133 show", "표 1에서 표 3까지", ""),
+        ("Table 1\u20133 show", "표 1~표 3은", ""),
+        ("Fig. 1\u20133", "그림 1·2·3은", ""),
+        ("Fig. 1\u20133", "그림 1 내지 3", ""),
+        ("Fig. 3.1\u20133.3", "그림 3.1에서 3.3까지", ""),
+        ("Fig. 1\u20133", "<그림 1>부터 <그림 3>까지", ""),
+        ("Fig. 1\u20133", "[그림 1], [그림 3]", ""),
+        ("Fig. 1\u20133", "<그림 1>~<그림 3>", ""),
+        ("Fig. 1\u20133", "\u3008그림 1\u3009~\u3008그림 3\u3009", ""),
+        ("Table 1\u20133", "[표 1]-[표 3]", ""),
+        ("Table 1\u20133", "\u3008표 1\u3009부터 \u3008표 3\u3009", ""),
+        ("Table 3\u20131", "[표 3]-[표 2]", "표 3-1"),
+        ("Fig. 1\u20133", "그림 1\u223c3은", ""),
+        ("Fig. 1\u20133", "그림 1\uff5e3은", ""),
+        ("Fig. 1\u20133", "그림 1\u301c3은", ""),
+        ("Table 1 and Figure 2.", "표 1-2와 그림 2.", "표 1"),
+        ("Table 1.", "표 1-3은", "표 1"),
+        ("Table 1.", "표 1\u20133은", "표 1"),
+        ("Table 3\u20131 and Figure 3-2.", "표 3-1과 그림 3\u20132.", ""),
         ("Table 3.1.", "표 3-1.", "표 3.1"),
         ("Table 3-1.", "표 3-10.", "표 3-1"),
         ("Figure 3.", "그림 3.1.", "그림 3"),
@@ -185,6 +236,11 @@ def test_compound_reference_numbers(source, translation, missing):
         ("Figure I shows results.", "그림 I은 결과를 보여 준다.", ""),
         ("See FIG. IV and figure II.", "그림 IV와 그림 II를 보라.", ""),
         ("A figure I drew.", "내가 그린 그림.", ""),
+        ("See figures I and II.", "그림을 참조하라.", "그림 I"),
+        ("See figures I and II.", "그림 I과 II를 참조하라.", ""),
+        ("as figures I to III show", "그림을 참조하라.", "그림 I"),
+        ("as figures I to III show", "그림 I-III에서 보듯", ""),
+        ("The figures I and my team drew.", "우리 팀과 내가 그린 그림들.", ""),
         ("The figures I drew.", "내가 그린 그림들.", ""),
         ("A figure I've drawn.", "내가 그린 그림.", ""),
         ("The figures I\u2019ve drawn.", "내가 그린 그림들.", ""),
@@ -200,6 +256,16 @@ def test_compound_reference_numbers(source, translation, missing):
 def test_roman_figure_references(source, translation, missing):
     expected = [f"p.1 #1: {missing} 없음: {source}"] if missing else []
     assert find_figure_ref_mismatches(["p.1", source], ["p.1", translation]) == expected
+
+
+def test_swapped_en_dash_references():
+    source = "Table 3\u20131 and Figure 3\u20132."
+    assert find_figure_ref_mismatches(
+        ["p.1", source], ["p.1", "표 3-2와 그림 3-1."]
+    ) == [
+        f"p.1 #1: 그림 3-2 없음: {source}",
+        f"p.1 #1: 표 3-1 없음: {source}",
+    ]
 
 
 def test_find_figure_ref_mismatches_handles_roman_and_uppercase_refs():
