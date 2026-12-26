@@ -441,6 +441,51 @@ def test_caption_first_use(inputs: tuple[Path, Path, Path], gloss: str) -> None:
     assert _text(section).count("(study plan)") == 1
 
 
+@pytest.mark.parametrize("gloss", ["", "(models)"])
+def test_plural_first_use(inputs: tuple[Path, Path, Path], gloss: str) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nWe compared models across classes.\n"
+        "We chose one model for each class.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        f"p.452\n다시 배우기\n여러 학급에서 모델{gloss}을 비교했다.\n"
+        "학급에 맞는 모델을 골랐다.\n",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"model","translation":"모델"},{"term":"class","translation":"학급"}]',
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    paragraphs = [_text(p) for p in section.findall("{*}p")]
+    expected = gloss or "(model)"
+    assert f"여러 학급(class)에서 모델{expected}을 비교했다." in paragraphs
+    assert "학급에 맞는 모델을 골랐다." in paragraphs
+
+
+def test_exact_plural_term(inputs: tuple[Path, Path, Path]) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nModels differ.\nA model works.\n", encoding="utf-8"
+    )
+    korean.write_text(
+        "p.452\n다시 배우기\n모델이 다르다.\n모델이 작동한다.\n", encoding="utf-8"
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"model","translation":"모델"},{"term":"models","translation":"모델"}]',
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert "모델(models)이 다르다." in _text(section)
+    assert "모델(model)이 작동한다." in _text(section)
+
+
 def test_annotations_skip_a_term_inside_a_longer_korean_word(
     inputs: tuple[Path, Path, Path],
 ) -> None:
