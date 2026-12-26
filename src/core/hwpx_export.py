@@ -14,13 +14,13 @@ from hwpx import HwpxDocument
 from src.core.alignment import PAGE_MARKER
 from src.core.paper_pdf import (
     ABSTRACT,
-    TABLE_CAPTION,
     TABLE_NOTE,
     Bibliography,
     PaperTable,
     follows_references,
     heading_levels,
     is_reference_heading,
+    table_caption,
     text_key,
 )
 
@@ -451,7 +451,7 @@ def prepare_translated_tables(
         number: _translated_table(number, values, paper.tables.get(number))
         for number, values in raw.items()
     }
-    captions = {match[1] for item in source if (match := TABLE_CAPTION.fullmatch(item))}
+    captions = {match[1] for item in source if (match := table_caption(item, paper))}
     extras = tables.keys() - paper.tables.keys() - captions
     if extras:
         msg = f"원문에서 표 번호를 확인할 수 없습니다. {', '.join(sorted(extras))}"
@@ -554,7 +554,7 @@ def _table_at(
     if original is None:
         msg = f"표 {number}의 셀 경계를 읽지 못했습니다. --tables로 셀을 지정하세요."
         raise ValueError(msg)
-    translated_caption = TABLE_CAPTION.fullmatch(text)
+    translated_caption = table_caption(text)
     title = (translated_caption[2] or "") if translated_caption else text
     return _table_with_translation(original, extra or original, title, note), original
 
@@ -566,7 +566,7 @@ def _citation_start(blocks: list[tuple[str, str]]) -> int:
         start -= 1
     if 0 < start < len(blocks) and TABLE_NOTE.fullmatch(blocks[start][0]):
         before = blocks[start - 1][0]
-        if TABLE_CAPTION.fullmatch(before) or TABLE_NOTE.fullmatch(before):
+        if table_caption(before) or TABLE_NOTE.fullmatch(before):
             return start + 1
     return start
 
@@ -659,7 +659,7 @@ def _body(
     captions = {
         i: match
         for i, (source, _, role) in enumerate(blocks)
-        if role in {"body", "front"} and (match := TABLE_CAPTION.fullmatch(source))
+        if role in {"body", "front"} and (match := table_caption(source, paper))
     }
     notes, consumed = _table_notes(blocks, captions)
     pending_page = ""

@@ -55,6 +55,9 @@ TABLE_CAPTION = re.compile(
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
+_SPACED_CAPTION = re.compile(
+    r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)+)\s+(.+)$", re.IGNORECASE
+)
 # A mark after the caption, or in place of it: "Table 1. Results (continued)". The
 # words also end plain titles, so a mark needs brackets or a separator before it,
 # and a noun ("treatment continuation") needs brackets.
@@ -184,6 +187,20 @@ class PaperPDF:
     heading_lines: dict[int, set[str]] = field(default_factory=dict)
 
 
+def table_caption(text: str, paper: PaperPDF | None = None) -> re.Match[str] | None:
+    """A caption candidate in the PDF, or a confirmed caption in aligned prose."""
+    if match := TABLE_CAPTION.fullmatch(text):
+        return match
+    # "Table 3.1 Descriptive statistics" needs the grid to distinguish it
+    # from "Table 3.1 shows ...". Only the PDF layout can supply that evidence.
+    match = _SPACED_CAPTION.fullmatch(text)
+    if match and paper is not None:
+        grid = paper.tables.get(match[1])
+        if not grid or text_key(match[2]) != text_key(grid.caption):
+            return None
+    return match
+
+
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:
     return {
         key.casefold(): " ".join(value.split())
@@ -301,7 +318,7 @@ def is_back_matter_heading(text: str) -> bool:
 def follows_references(text: str) -> bool:
     return bool(
         is_back_matter_heading(text)
-        or TABLE_CAPTION.fullmatch(text)
+        or table_caption(text)
         or _FIGURE_CAPTION.match(text)
         or _PUBLISHER_NOTE.match(_HEADING_MARKUP.sub("", text))
     )
@@ -421,7 +438,7 @@ def _table_note(lines: list[dict[str, Any]], box: Box, gutter: float | None) -> 
             continue  # the other column, below a table that spans both
         if (
             is_reference_heading(line["text"])
-            or TABLE_CAPTION.fullmatch(line["text"])
+            or table_caption(line["text"])
             or line["top"] - last["bottom"] > line_height * _NOTE_GAP_FRACTION
             or abs(line["x0"] - first["x0"]) > _NOTE_LINE_ALIGNMENT
             or _bold_heading(line)
@@ -451,7 +468,7 @@ def _split_line(
         if char["x0"] - end > height and (
             every
             or (gutter is not None and end <= gutter <= char["x0"] + _GUTTER_SLACK)
-            or TABLE_CAPTION.match(extract_text(chars[index:]))
+            or table_caption(extract_text(chars[index:]))
         ):
             cuts.append(index)
         end = max(end, char["x1"])
@@ -547,7 +564,7 @@ def _gutter(page: Page, lines: list[dict[str, Any]], grids: list[Box]) -> float 
         for line in lines
         if end_of_left < line["x0"] <= start_of_grid
         and 0 <= top - line["bottom"] <= _MAX_CAPTION_GAP
-        and TABLE_CAPTION.fullmatch(line["text"])
+        and table_caption(line["text"])
     ]
     return min(indents + captions, default=start_of_grid)
 
@@ -732,9 +749,7 @@ def _page_tables(
     grids = sorted(page.find_tables(), key=lambda value: value.bbox[1])
     gutter = _gutter(page, lines, [grid.bbox for grid in grids])
     lines = [part for line in lines for part in _split_line(line, gutter)]
-    captions = [
-        (line, m) for line in lines if (m := TABLE_CAPTION.fullmatch(line["text"]))
-    ]
+    captions = [(line, m) for line in lines if (m := table_caption(line["text"]))]
     earlier: list[Box] = []
     claimed: list[dict[str, Any]] = []
     numbers = set(known)
@@ -1429,7 +1444,7 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
             text = line["text"]
             if (
                 len(text) <= _MAX_HEADING_LENGTH
-                and not TABLE_CAPTION.match(text)
+                and not table_caption(text)
                 and _bold_heading(line)
             ):
                 key = text_key(text)

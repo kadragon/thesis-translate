@@ -13,7 +13,7 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from src.core.paper_pdf import TABLE_CAPTION, TABLE_NOTE, read_paper_pdf, text_key
+from src.core.paper_pdf import TABLE_NOTE, read_paper_pdf, table_caption, text_key
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
@@ -251,7 +251,7 @@ def _furniture_key(text: str) -> str:
     Table captions and notes are never furniture (``Table 1.`` and ``Table 2.``
     would share a key).
     """
-    if TABLE_CAPTION.match(text) or TABLE_NOTE.match(text):
+    if table_caption(text) or TABLE_NOTE.match(text):
         return ""
     return "".join(char for char in text.casefold() if char.isalpha())
 

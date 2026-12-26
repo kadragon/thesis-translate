@@ -1729,13 +1729,23 @@ def test_running_text_with_a_page_number_is_not_a_reference(tmp_path: Path):
     assert references == [text_key(entry + "Journal 13, 45. Another journal 13.")]
 
 
-@pytest.mark.parametrize("number", ["1.1", "1-2", "2.3.4"])
-def test_compound_table_reference_in_prose(tmp_path: Path, number: str) -> None:
+@pytest.mark.parametrize(
+    ("number", "title_en", "title_ko"),
+    [
+        ("1.1", ". 2 groups", ". 2개 집단"),
+        ("1-2", ". 2 groups", ". 2개 집단"),
+        ("2.3.4", ". 2 groups", ". 2개 집단"),
+        ("3.1", " Descriptive statistics", " 기술 통계"),
+    ],
+)
+def test_compound_table_reference_in_prose(
+    tmp_path: Path, number: str, title_en: str, title_ko: str
+) -> None:
     pdf = tmp_path / "paper.pdf"
     source = tmp_path / "paper_en.txt"
     korean = tmp_path / "paper_ko.txt"
     reference = f"Table {number} shows the results."
-    caption = f"Table {number}. 2 groups"
+    caption = f"Table {number}{title_en}"
     _one_page_pdf(
         pdf,
         _caption(50, 100, "Learning Again")
@@ -1747,14 +1757,18 @@ def test_compound_table_reference_in_prose(tmp_path: Path, number: str) -> None:
         f"p.1\nLearning Again\n{reference}\n{caption}\n", encoding="utf-8"
     )
     prose = f"표 {number}에서 결과를 볼 수 있다."
-    title = f"표 {number}. 2개 집단"
+    title = f"표 {number}{title_ko}"
     korean.write_text(f"p.1\n다시 배우기\n{prose}\n{title}\n", encoding="utf-8")
 
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
 
     _, section = _parts(korean.with_suffix(".hwpx"))
     texts = [_text(p) for p in section.findall("{*}p")]
-    assert texts[-3:] == [prose, title, "GroupScoreA10"]
+    assert texts[-3:] == [
+        prose,
+        f"표 {number}. {title_ko.lstrip('. ')}",
+        "GroupScoreA10",
+    ]
 
 
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
