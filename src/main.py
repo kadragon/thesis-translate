@@ -42,6 +42,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _INDENT = "  "
+_OUTPUT_EXISTS = "%s 파일이 이미 있습니다. 덮어쓰려면 --force를 쓰세요."
 # The shared glossary lives at the repo root, wherever the CLI is run from.
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Set by the bot for isolated jobs: their snapshot, not the live shared file.
@@ -78,7 +79,7 @@ def _compounds() -> Iterator[str]:
 def _extract(args: argparse.Namespace) -> int:
     output = args.output or f"{Path(args.pdf).stem}_en.txt"
     if Path(output).exists() and not args.force:
-        logger.error("%s 파일이 이미 있습니다. 덮어쓰려면 --force를 쓰세요.", output)
+        logger.error(_OUTPUT_EXISTS, output)
         return 1
 
     try:
@@ -98,7 +99,11 @@ def _extract(args: argparse.Namespace) -> int:
     except PDFExtractionError as exc:
         logger.error("PDF 추출 실패: %s", exc)  # noqa: TRY400
         return 1
-    write_blocks(blocks, output)
+    try:
+        write_blocks(blocks, output, force=args.force)
+    except FileExistsError:
+        logger.error(_OUTPUT_EXISTS, output)  # noqa: TRY400
+        return 1
     logger.info("%d개 블록을 %s에 저장했습니다.", len(blocks), output)
     return 0
 

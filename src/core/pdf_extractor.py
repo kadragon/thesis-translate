@@ -432,8 +432,8 @@ def build_blocks(
     return blocks
 
 
-def write_blocks(blocks: list[str], output_path: str) -> None:
-    """Write blocks in the input-file format: indented, blank line between."""
-    Path(output_path).write_text(
-        "".join(f"{_INDENT}{block}\n\n" for block in blocks), encoding="utf-8"
-    )
+def write_blocks(blocks: list[str], output_path: str, *, force: bool = False) -> None:
+    """Write indented blocks, refusing to replace an existing file unless forced."""
+    text = "".join(f"{_INDENT}{block}\n\n" for block in blocks)
+    with Path(output_path).open("w" if force else "x", encoding="utf-8") as output:
+        output.write(text)
