@@ -750,7 +750,10 @@ def test_keeps_original_references_before_translated_table_and_figure_captions(
     assert full.index("표 1. 학습 계획") < full.index("그림 1. 학습 모델")
 
 
-def test_hyphenated_figure_after_references(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("label", "number"), [("Figure 3-1", "3-1"), ("Figure 3.1", "3.1"), ("Fig.1", "1")]
+)
+def test_figure_after_references(tmp_path: Path, label: str, number: str) -> None:
     pdf = tmp_path / "paper.pdf"
     source = tmp_path / "paper_en.txt"
     korean = tmp_path / "paper_ko.txt"
@@ -760,20 +763,24 @@ def test_hyphenated_figure_after_references(tmp_path: Path) -> None:
             (54, 750, "Learning Again"),
             (54, 700, "References"),
             (54, 680, "1. A. First (2001). What"),
-            (54, 660, "Figure 3-1 shows."),
-            (54, 610, "Figure 3-1. Scores"),
+            (54, 660, f"{label} shows."),
+            (54, 640, "2. B. Second (2010). Review."),
+            (54, 610, f"{label}. Scores"),
         ),
     )
     source.write_text(
-        "p.1\nLearning Again\nReferences\nFigure 3-1. Scores\n", encoding="utf-8"
+        f"p.1\nLearning Again\nReferences\n{label}. Scores\n", encoding="utf-8"
     )
-    korean.write_text("p.1\n다시 배우기\n참고문헌\n그림 3-1. 점수\n", encoding="utf-8")
+    korean.write_text(
+        f"p.1\n다시 배우기\n참고문헌\n그림 {number}. 점수\n", encoding="utf-8"
+    )
 
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
-    assert [_text(p) for p in section.findall("{*}p")][-2:] == [
-        "1. A. First (2001). What Figure 3-1 shows.",
-        "그림 3-1. 점수",
+    assert [_text(p) for p in section.findall("{*}p")][-3:] == [
+        f"1. A. First (2001). What {label} shows.",
+        "2. B. Second (2010). Review.",
+        f"그림 {number}. 점수",
     ]
 
 

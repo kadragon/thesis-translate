@@ -98,8 +98,10 @@ _BACK_MATTER = re.compile(
     r"|^(?:(?-i:A)uthor contributions|(?-i:L)icense and terms|STAR[+ ]methods):?$",
     re.IGNORECASE,
 )
+# Require punctuation after the full number, even in compact labels like Fig.3.1.
 FIGURE_CAPTION = re.compile(
-    r"^(?:fig(?:ure)?\.?|figura|그림)\s+(?:\d+(?:-\d+)*|(?-i:[IVXLC]+))\s*[.:]",
+    r"^(?:fig\.\s*|(?:fig|figure\.?|figura|그림)\s+)"
+    r"(?:\d+(?:[.-]\d+)*+|(?-i:[IVXLC]+))\s*[.:]",
     re.IGNORECASE,
 )
 # The text of the note can stand in the line of its heading.
