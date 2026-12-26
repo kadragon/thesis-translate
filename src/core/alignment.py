@@ -36,7 +36,9 @@ _REFERENCE_SEPARATORS = str.maketrans(
     "\u2010\u2011\u2012\u2013\u2014\u2212\u223c\u301c\uff5e", "--~-~~~~~"
 )
 _RANGE_START = re.compile(r"(?:\s*[-~]\s*|\s+(?i:to|through)\s+)(?:\d|[IVXLC]+\b)")
-_LIST_ITEM = re.compile(r"\s*(?:,\s*(?:and\b)?|and\b|&)\s*(\d+)\b", re.IGNORECASE)
+_LIST_ITEM = re.compile(
+    rf"\s*(?i:,\s*(?:and\b)?|and\b|&)\s*(\d+(?:\.\d+)*+{_TABLE_END})"
+)
 # Capture the plural suffix separately: "Figures 1-3" denotes a range.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
@@ -209,21 +211,29 @@ def find_percent_unit_mismatches(
     return found
 
 
+def _list_label(label: str) -> tuple[str, int]:
+    """Split a list label into its fixed prefix and advancing component."""
+    label = label.replace("(", "").replace(")", "")
+    if label[-1].isalpha():
+        return label[:-1], ord(label[-1].lower())
+    prefix, dot, number = label.rpartition(".")
+    return prefix + dot, int(number)
+
+
 def _list_end(source: str, pos: int, first: str) -> str | None:
     """Only consecutive labels can collapse into a hyphenated range."""
-    if not first.isdecimal():
+    if not first[0].isdecimal():
         return None
-    previous = first
+    end = None
     while item := _LIST_ITEM.match(source, pos):
-        current = item[1]
         try:
-            consecutive = int(current) == int(previous) + 1
+            prefix, value = _list_label(end or first)
+            if _list_label(item[1]) != (prefix, value + 1):
+                break
         except ValueError:  # Extracted digit runs can exceed Python's conversion limit.
             break
-        if not consecutive:
-            break
-        previous, pos = current, item.end()
-    return previous if previous != first else None
+        end, pos = item[1], item.end()
+    return end
 
 
 def _reference_literal(number: str, korean: str, en_dash: bool) -> str:
@@ -265,7 +275,7 @@ def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> lis
                 if not is_range and (
                     end := _list_end(source_refs, match.end(), number)
                 ):
-                    literal += rf"(?:-{end})?"
+                    literal += rf"(?:-{_reference_literal(end, korean, False)})?"
                 # Compact figure panels (Fig.2a) still compare by number only.
                 suffix = r"[\dA-Za-z]" if korean == "표" else r"[\dIVXLC]"
                 ref = rf"{korean}\s*{literal}(?!{suffix}|{continuation})"
