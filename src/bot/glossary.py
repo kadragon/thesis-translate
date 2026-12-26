@@ -31,6 +31,7 @@ READ_FAILED = (
 WRITE_FAILED = (
     "용어집을 저장하지 못했습니다. 이전 내용으로 되돌렸으니 서버에서 확인해 주세요."
 )
+SAVE_FAILED = "용어집을 저장하지 못했습니다. 서버에서 파일 상태를 확인해 주세요."
 UPDATE_USAGE = "사용법: /update 영어 용어 → 새 번역어 (여러 줄 가능)"
 DELETE_USAGE = "사용법: /delete 영어 용어 (여러 줄 가능)"
 _COMMAND = re.compile(r"^/(\w+)(?:@(\w+))?(?:\s+|$)")
@@ -44,6 +45,9 @@ Entry = dict[str, Any]
 
 class GlossaryWriteError(OSError):
     """Saving failed; the previous content was put back where possible."""
+
+    def __init__(self, *, restored: bool = False) -> None:
+        super().__init__(WRITE_FAILED if restored else SAVE_FAILED)
 
 
 def _clean(text: str) -> str:
@@ -112,15 +116,23 @@ class Glossary:
 
     def _save(self, entries: list[Entry], original: str | None) -> None:
         text = json.dumps(entries, ensure_ascii=False, indent=2) + "\n"
+        # JSON escapes can decode to lone surrogates. Check before truncation.
+        try:
+            text.encode("utf-8")
+        except UnicodeEncodeError as exc:
+            raise GlossaryWriteError from exc
         try:
             self.path.write_text(text, encoding="utf-8")
         except OSError as exc:
+            restored = False
             if original is not None:
                 try:
                     self.path.write_text(original, encoding="utf-8")
                 except OSError:
                     logger.exception("용어집 복구 실패: %s", self.path)
-            raise GlossaryWriteError(str(exc)) from exc
+                else:
+                    restored = True
+            raise GlossaryWriteError(restored=restored) from exc
 
     @staticmethod
     def _find(entries: list[Entry], term: str) -> Entry | None:
@@ -300,9 +312,9 @@ def handle_glossary_messages(
     """
     try:
         return _dispatch(text, glossary, bot_username)
-    except GlossaryWriteError:
+    except GlossaryWriteError as exc:
         logger.exception("용어집 저장 실패: %s", glossary.path)
-        return [WRITE_FAILED]
+        return [str(exc)]
     except (OSError, ValueError):
         logger.exception("용어집 읽기 실패: %s", glossary.path)
         return [READ_FAILED]

@@ -285,6 +285,35 @@ def test_edit_replies_are_split_under_the_message_limit(tmp_path):
     assert _read(path) == []
 
 
+def test_unencodable_glossary_edit_keeps_original(gpath):
+    original = rb'[{"term":"a","translation":"A","note":"\ud83d"}]'
+    gpath.write_bytes(original)
+
+    reply = _reply("deskilling → 탈숙련", Glossary(gpath))
+
+    assert gpath.read_bytes() == original
+    assert reply is not None and "저장하지 못했습니다" in reply
+
+
+@pytest.mark.parametrize("existing", [True, False])
+def test_write_failure_without_recovery(tmp_path, monkeypatch, existing):
+    path = tmp_path / "glossary.json"
+    if existing:
+        _write(path, [{"term": "a", "translation": "A"}])
+    real_write = Path.write_text
+
+    def failing_write(self, data, *args, **kwargs):
+        real_write(self, data[:5], *args, **kwargs)
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(Path, "write_text", failing_write)
+    reply = _reply("deskilling → 탈숙련", Glossary(path))
+
+    assert reply is not None and "저장하지 못했습니다" in reply
+    assert "되돌렸" not in reply
+    assert "서버" in reply
+
+
 def test_write_failure_restores_file_and_says_save_failed(gpath, monkeypatch, caplog):
     original = gpath.read_text(encoding="utf-8")
     real_write = Path.write_text
