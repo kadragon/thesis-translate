@@ -340,7 +340,7 @@ def test_verified_translation_is_exported_and_sent_as_hwpx_then_report(
         assert argv[0] == sys.executable
         assert options["input"] == ""
         assert options["timeout"] == timeout
-        assert options["env"]["COLUMNS"] == "200"
+        assert options["env"]["THESIS_TRANSLATE_PLAIN_LOG"] == "1"
         assert options["capture_output"] is True
         assert options["text"] is True
         assert options["check"] is False
@@ -409,6 +409,25 @@ def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):
     last = notifier.messages[-1][1]
     assert "HWPX" in last
     assert "표 3" in last
+
+
+@pytest.mark.parametrize("stage", ["verify", "hwpx"])
+def test_bot_cli_preserves_diagnostic_lines(tmp_path, stage):
+    job = dataclasses.replace(JOB, stem="paper" * 30)
+    ko = _write_outputs(tmp_path, job.stem)
+    source = tmp_path / f"{job.stem}_en.txt"
+    source.unlink()
+
+    def run_cli(argv, kwargs):
+        return run_in_group(argv, **kwargs)
+
+    results = [run_cli] if stage == "verify" else [_verify(0), run_cli]
+    runner, notifier = _runner(tmp_path, FakeRun(_claude_ok(), *results))
+
+    runner(job)
+
+    assert f"파일을 찾을 수 없습니다: {source.name}" in notifier.messages[-1][1]
+    assert [doc[1] for doc in notifier.documents] == ([] if stage == "verify" else [ko])
 
 
 @pytest.mark.parametrize("stage", ["verify", "hwpx"])

@@ -48,6 +48,7 @@ _OUTPUT_EXISTS = "%s 파일이 이미 있습니다. 덮어쓰려면 --force를 �
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 # Set by the bot for isolated jobs: their snapshot, not the live shared file.
 GLOSSARY_ENV = "THESIS_TRANSLATE_GLOSSARY"
+PLAIN_LOG_ENV = "THESIS_TRANSLATE_PLAIN_LOG"
 
 
 def _glossary() -> Path:
@@ -311,7 +312,11 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return the process exit code."""
-    configure_logging()
+    if os.environ.get(PLAIN_LOG_ENV) == "1":
+        # The bot consumes complete diagnostic lines before formatting its replies.
+        logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
+    else:
+        configure_logging()
     args = _parser().parse_args(argv)
     try:
         code: int = args.handler(args)
