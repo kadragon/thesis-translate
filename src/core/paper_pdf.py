@@ -99,7 +99,7 @@ _BACK_MATTER = re.compile(
     re.IGNORECASE,
 )
 FIGURE_CAPTION = re.compile(
-    r"^(?:fig(?:ure)?\.?|figura|그림)\s+(?:\d+|(?-i:[IVXLC]+))\s*[.:]",
+    r"^(?:fig(?:ure)?\.?|figura|그림)\s+(?:\d+(?:-\d+)*|(?-i:[IVXLC]+))\s*[.:]",
     re.IGNORECASE,
 )
 # The text of the note can stand in the line of its heading.

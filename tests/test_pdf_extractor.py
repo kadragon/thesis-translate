@@ -425,13 +425,14 @@ def test_layout_drops_running_header_and_footer_repeated_across_pages():
     )
 
 
-def test_layout_keeps_numbered_figure_captions_at_edges():
+@pytest.mark.parametrize("prefix", ["", "3-"])
+def test_layout_keeps_numbered_figure_captions_at_edges(prefix):
     def page(number):
-        caption = f"Figure {number}. Scores at week {number}."
+        caption = f"Figure {prefix}{number}. Scores at week {number}."
         return _page(_flow(_block(_line(50, 300, 740, caption))))
 
     assert layout_to_text(_doc(page(1), page(2))) == (
-        "Figure 1. Scores at week 1.\fFigure 2. Scores at week 2.\f"
+        f"Figure {prefix}1. Scores at week 1.\fFigure {prefix}2. Scores at week 2.\f"
     )
 
 
