@@ -436,6 +436,16 @@ def test_layout_keeps_numbered_figure_captions_at_edges(prefix):
     )
 
 
+def test_dotted_figure_edge():
+    def page(number):
+        caption = f"Fig. 3.{number} Overview of the model"
+        return _page(_flow(_block(_line(50, 300, 740, caption))))
+
+    assert layout_to_text(_doc(page(1), page(2))) == (
+        "Fig. 3.1 Overview of the model\fFig. 3.2 Overview of the model\f"
+    )
+
+
 def test_layout_drops_lines_inside_table_grids():
     page = _page(
         _flow(

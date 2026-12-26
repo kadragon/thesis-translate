@@ -98,10 +98,16 @@ _BACK_MATTER = re.compile(
     r"|^(?:(?-i:A)uthor contributions|(?-i:L)icense and terms|STAR[+ ]methods):?$",
     re.IGNORECASE,
 )
-# Require punctuation after the full number, even in compact labels like Fig.3.1.
-FIGURE_CAPTION = re.compile(
-    r"^(?:fig\.\s*|(?:fig|figure\.?|figura|그림)\s+)"
-    r"(?:\d+(?:[.-]\d+)*+|(?-i:[IVXLC]+))\s*[.:]",
+_FIGURE_LABEL = r"(?:fig\.\s*|(?:fig|figure\.?|figura|그림)\s+)"
+_FIGURE_NUMBER = r"(?:\d+(?:[.-]\d+)*+|(?-i:[IVXLC]+))"
+# Require punctuation after the full number to end a wrapped reference.
+FIGURE_CAPTION = re.compile(rf"^{_FIGURE_LABEL}{_FIGURE_NUMBER}\s*[.:]", re.IGNORECASE)
+# At a page edge, protect spaced titles even without punctuation after the number.
+SPACED_FIGURE = re.compile(rf"^{_FIGURE_LABEL}\d+(?:[.-]\d+)+\s+\S", re.IGNORECASE)
+_JOINT_REFERENCE = re.compile(
+    r"^(?:and|or|&|및|또는)\s+"
+    rf"(?:{_FIGURE_LABEL}|figs\.\s*|(?:figs|figures\.?|tables?|표)\s+)"
+    rf"{_FIGURE_NUMBER}",
     re.IGNORECASE,
 )
 # The text of the note can stand in the line of its heading.
@@ -208,6 +214,8 @@ def aligned_table_caption(
         return match if _title(match[2]).startswith(title) else None
     # Without a grid, a matching translated label keeps the --tables fallback.
     # In prose a Korean particle normally follows the number ("표 3.1에서").
+    if _JOINT_REFERENCE.match(match[2]):
+        return None
     translated = table_caption(translation)
     return match if translated and translated[1] == match[1] else None
 

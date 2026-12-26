@@ -492,6 +492,35 @@ def test_plural_acronym_gloss(inputs: tuple[Path, Path, Path], gloss: str) -> No
     assert "대규모 언어 모델을 훈련한다." in paragraphs
 
 
+@pytest.mark.parametrize(
+    ("term", "translation", "abbr"),
+    [
+        ("problem-based learning", "문제 기반 학습", "PBL"),
+        ("zone of proximal development", "근접 발달 영역", "ZPD"),
+    ],
+)
+def test_supplied_acronym(
+    inputs: tuple[Path, Path, Path], term: str, translation: str, abbr: str
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        f"Learning Again\n{term.capitalize()} ({abbr}) is useful.\nWe use {term}.",
+        encoding="utf-8",
+    )
+    first = f"{translation}({abbr})은 유용하다."
+    later = f"{translation}을 활용한다."
+    korean.write_text(f"다시 배우기\n{first}\n{later}", encoding="utf-8")
+    source.with_name("paper_terms.json").write_text(
+        json.dumps([{"term": term, "translation": translation}]), encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert first in texts
+    assert later in texts
+
+
 def test_exact_plural_term(inputs: tuple[Path, Path, Path]) -> None:
     pdf, source, korean = inputs
     source.write_text(
@@ -632,21 +661,81 @@ def test_continued_table_notes(tmp_path: Path, first_note: str, expected: str) -
     assert texts[texts.index("표 1. 계획") + 2 :] == [expected]
 
 
+@pytest.mark.parametrize("note", ["", "실제 주"])
+def test_empty_note_fallback(inputs: tuple[Path, Path, Path], note: str) -> None:
+    pdf, source, korean = inputs
+    source.write_text("Learning Again\nTable 1. Plan\nNote.", encoding="utf-8")
+    korean.write_text("다시 배우기\n표 1. 계획\n주.", encoding="utf-8")
+    tables = pdf.with_suffix(".json")
+    tables.write_text(
+        json.dumps({"1": {"rows": [["단계", "활동"], ["1", "학습"]], "note": note}}),
+        encoding="utf-8",
+    )
+    command = ["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)]
+    assert main(command) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    expected = note or "Source note. This note continues."
+    assert texts[texts.index("표 1. 계획") + 2] == f"주. {expected}"
+
+
+def test_merged_note_gloss(tmp_path: Path) -> None:
+    pdf = tmp_path / "paper.pdf"
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    source.write_text(
+        "p.1\nLearning Again\nTable 1. Plan\np.2\nTable 1 (continued).\n"
+        "Note. Unlearning precedes learning.\nUnlearning continues.",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.1\n다시 배우기\n표 1. 계획\np.2\n표 1 (계속).\n"
+        "주. 언러닝이 학습에 앞선다.\n언러닝은 계속된다.",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"unlearning","translation":"언러닝"}]', encoding="utf-8"
+    )
+    tables = tmp_path / "tables.json"
+    tables.write_text('{"1":{"rows":[["단계"]],"note":""}}', encoding="utf-8")
+
+    assert (
+        main(["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)]) == 0
+    )
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[texts.index("표 1. 계획") + 1 :] == [
+        "단계",
+        "주. 언러닝(unlearning)이 학습에 앞선다.",
+        "[p.2]",
+        "언러닝은 계속된다.",
+    ]
+
+
+@pytest.mark.parametrize("continued", [False, True])
 @pytest.mark.parametrize("with_prose", [False, True])
 def test_consecutive_notes_on_table_parts(
-    inputs: tuple[Path, Path, Path], *, with_prose: bool
+    inputs: tuple[Path, Path, Path], *, continued: bool, with_prose: bool
 ) -> None:
     pdf, source, korean = inputs
-    _pdf(pdf, second_page="Table 1 (continued).")
+    if continued:
+        _pdf(pdf, second_page="Table 1 (continued).")
     source.write_text(
         source.read_text(encoding="utf-8")
-        + "Source: Kim.\np.453\nTable 1 (continued).\nNote. All steps.\nSource: Lee.\n"
+        + "Source: Kim.\n"
+        + (
+            "p.453\nTable 1 (continued).\nNote. All steps.\nSource: Lee.\n"
+            if continued
+            else ""
+        )
         + ("More prose." if with_prose else ""),
         encoding="utf-8",
     )
     korean.write_text(
         korean.read_text(encoding="utf-8")
-        + "출처: Kim.\np.453\n표 1 (계속).\n주. 모든 단계.\n출처: Lee.\n"
+        + "출처: Kim.\n"
+        + ("p.453\n표 1 (계속).\n주. 모든 단계.\n출처: Lee.\n" if continued else "")
         + ("이어지는 본문." if with_prose else ""),
         encoding="utf-8",
     )
@@ -656,9 +745,13 @@ def test_consecutive_notes_on_table_parts(
     _, section = _parts(korean.with_suffix(".hwpx"))
     texts = [_text(p) for p in section.findall("{*}p")]
     after = texts[texts.index("표 1. 학습 계획") + 2 : texts.index("참고문헌")]
-    expected = ["주. 표의 출처. Kim. 모든 단계. Lee."]
+    expected = ["주. 표의 출처. 출처: Kim."]
+    if continued:
+        expected[0] += " 주. 모든 단계. 출처: Lee."
     if with_prose:
-        expected.extend(["[p.453]", "이어지는 본문."])
+        if continued:
+            expected.append("[p.453]")
+        expected.append("이어지는 본문.")
     assert after == expected
 
 
@@ -710,20 +803,27 @@ def test_read_paper_pdf_reports_library_errors_as_value_errors(
     assert caught.value.__cause__ is error
 
 
+@pytest.mark.parametrize("attribution", [False, True])
 def test_keeps_paper_citation_after_the_last_table_note(
-    inputs: tuple[Path, Path, Path],
+    inputs: tuple[Path, Path, Path], *, attribution: bool
 ) -> None:
     pdf, source, korean = inputs
     source.write_text(
-        source.read_text(encoding="utf-8") + "© 2025 https://example.org/paper\n",
+        source.read_text(encoding="utf-8")
+        + ("Source. Lee.\n" if attribution else "")
+        + "© 2025 https://example.org/paper\n",
         encoding="utf-8",
     )
     korean.write_text(
-        korean.read_text(encoding="utf-8") + "출처: https://example.org/paper\n",
+        korean.read_text(encoding="utf-8")
+        + ("출처. Lee.\n" if attribution else "")
+        + "출처: https://example.org/paper\n",
         encoding="utf-8",
     )
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
+    expected = "주. 표의 출처." + (" 출처. Lee." if attribution else "")
+    assert expected in [_text(p) for p in section.findall("{*}p")]
     bibliography_box = _find(section, ".//{*}tbl[@rowCnt='1']")
     assert "https://example.org/paper" in _text(bibliography_box)
     assert _text(list(section)[-1]) == "출처: https://example.org/paper"
@@ -1919,6 +2019,55 @@ def test_wrapped_compound_caption(tmp_path: Path, grid: bool) -> None:
         "[p.2]",
         "끝.",
     ]
+
+
+@pytest.mark.parametrize("manual", [False, True])
+@pytest.mark.parametrize(
+    ("label", "translated"),
+    [
+        ("Figure 2", "그림 2"),
+        ("Figure 2a", "그림 2a"),
+        ("Figure 2A", "그림 2A"),
+        ("Fig. 2b", "그림 2b"),
+        ("Figure 3.1a", "그림 3.1a"),
+        ("Figures 2a and 2b", "그림 2a와 2b"),
+        ("Table 3.2a", "표 3.2a"),
+        ("Figures 2 and 3", "그림 2와 3"),
+        ("Figs. 2 and 3", "그림 2와 3"),
+        ("Table 3.2", "표 3.2"),
+        ("Tables 3.2 and 3.3", "표 3.2와 3.3"),
+    ],
+)
+def test_joint_reference(
+    tmp_path: Path, label: str, translated: str, *, manual: bool
+) -> None:
+    pdf = tmp_path / "paper.pdf"
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    reference = f"표 3.1 및 {translated}는 결과를 보여 준다."
+    source.write_text(
+        f"Learning Again\nTable 3.1 and {label} show the results.\nMore prose."
+        + ("\nTable 3.1. Descriptive statistics" if manual else ""),
+        encoding="utf-8",
+    )
+    korean.write_text(
+        f"다시 배우기\n{reference}\n이어지는 본문."
+        + ("\n표 3.1. 기술 통계" if manual else ""),
+        encoding="utf-8",
+    )
+    command = ["hwpx", str(pdf), str(source), str(korean)]
+    expected = [reference, "이어지는 본문."]
+    if manual:
+        tables = tmp_path / "tables.json"
+        tables.write_text('{"3.1":{"rows":[["집단","점수"]]}}', encoding="utf-8")
+        command.extend(["--tables", str(tables)])
+        expected.extend(["표 3.1. 기술 통계", "집단점수"])
+
+    assert main(command) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[-len(expected) :] == expected
 
 
 def test_prose_alone_cannot_confirm_a_manual_table(tmp_path: Path) -> None:
