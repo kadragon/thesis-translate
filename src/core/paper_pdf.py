@@ -107,7 +107,7 @@ SPACED_FIGURE = re.compile(rf"^{_FIGURE_LABEL}\d+(?:[.-]\d+)+\s+\S", re.IGNORECA
 _JOINT_REFERENCE = re.compile(
     r"^(?:and|or|&|및|또는)\s+"
     rf"(?:{_FIGURE_LABEL}|figs\.\s*|(?:figs|figures\.?|tables?|표)\s+)"
-    rf"{_FIGURE_NUMBER}(?![a-z])",
+    rf"{_FIGURE_NUMBER}",
     re.IGNORECASE,
 )
 # The text of the note can stand in the line of its heading.

@@ -2026,6 +2026,12 @@ def test_wrapped_compound_caption(tmp_path: Path, grid: bool) -> None:
     ("label", "translated"),
     [
         ("Figure 2", "그림 2"),
+        ("Figure 2a", "그림 2a"),
+        ("Figure 2A", "그림 2A"),
+        ("Fig. 2b", "그림 2b"),
+        ("Figure 3.1a", "그림 3.1a"),
+        ("Figures 2a and 2b", "그림 2a와 2b"),
+        ("Table 3.2a", "표 3.2a"),
         ("Figures 2 and 3", "그림 2와 3"),
         ("Figs. 2 and 3", "그림 2와 3"),
         ("Table 3.2", "표 3.2"),
