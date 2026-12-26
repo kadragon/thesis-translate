@@ -9,7 +9,7 @@ resolution-markers = [
 
 [[package]]
 name = "analysis-thesis"
-version = "0.4.14"
+version = "0.4.15"
 source = { editable = "." }
 dependencies = [
     { name = "pdfplumber" },

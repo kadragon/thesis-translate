@@ -190,6 +190,11 @@ def test_verify_warns_on_number_figure_and_term_problems(tmp_path, caplog):
             0,
             ["백분율 단위 불일치: p.3 #1: 5 percentage points → 5%"],
         ),
+        (
+            "p.3\n5퍼센트 올랐다.\n",
+            0,
+            ["백분율 단위 불일치: p.3 #1: 5 percentage points → 5퍼센트"],
+        ),
         ("p.3\n5%p 올랐다.\n", 0, []),
         ("p.3\n5% 올랐다.\n문단 추가.\n", 1, []),
         ("p.4\n5% 올랐다.\n", 1, []),
