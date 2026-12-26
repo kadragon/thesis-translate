@@ -17,6 +17,7 @@ from src.core.paper_pdf import (
     TABLE_NOTE,
     Bibliography,
     PaperTable,
+    aligned_table_caption,
     follows_references,
     heading_levels,
     is_reference_heading,
@@ -451,7 +452,7 @@ def prepare_translated_tables(
         number: _translated_table(number, values, paper.tables.get(number))
         for number, values in raw.items()
     }
-    captions = {match[1] for item in source if (match := table_caption(item, paper))}
+    captions = {match[1] for item in source if (match := table_caption(item))}
     extras = tables.keys() - paper.tables.keys() - captions
     if extras:
         msg = f"원문에서 표 번호를 확인할 수 없습니다. {', '.join(sorted(extras))}"
@@ -658,9 +659,15 @@ def _body(
     emitted: set[str] = set()
     captions = {
         i: match
-        for i, (source, _, role) in enumerate(blocks)
-        if role in {"body", "front"} and (match := table_caption(source, paper))
+        for i, (source, text, role) in enumerate(blocks)
+        if role in {"body", "front"}
+        and (match := aligned_table_caption(source, text, paper))
     }
+    # A prose reference alone cannot anchor a manually supplied grid.
+    manual = translations.keys() - paper.tables.keys()
+    if missing := manual - {caption[1] for caption in captions.values()}:
+        msg = f"표 제목을 확인할 수 없습니다. {', '.join(sorted(missing))}"
+        raise ValueError(msg)
     notes, consumed = _table_notes(blocks, captions)
     pending_page = ""
     for i, (source, text, role) in enumerate(blocks):

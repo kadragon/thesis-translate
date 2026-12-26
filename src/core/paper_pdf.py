@@ -187,18 +187,27 @@ class PaperPDF:
     heading_lines: dict[int, set[str]] = field(default_factory=dict)
 
 
-def table_caption(text: str, paper: PaperPDF | None = None) -> re.Match[str] | None:
-    """A caption candidate in the PDF, or a confirmed caption in aligned prose."""
-    if match := TABLE_CAPTION.fullmatch(text):
+def table_caption(text: str) -> re.Match[str] | None:
+    """Return a candidate for layout detection or a known caption block."""
+    return TABLE_CAPTION.fullmatch(text) or _SPACED_CAPTION.fullmatch(text)
+
+
+def aligned_table_caption(
+    source: str, translation: str, paper: PaperPDF
+) -> re.Match[str] | None:
+    """Distinguish "Table 3.1 Descriptive statistics" from "Table 3.1 shows ..."."""
+    if match := TABLE_CAPTION.fullmatch(source):
         return match
-    # "Table 3.1 Descriptive statistics" needs the grid to distinguish it
-    # from "Table 3.1 shows ...". Only the PDF layout can supply that evidence.
-    match = _SPACED_CAPTION.fullmatch(text)
-    if match and paper is not None:
-        grid = paper.tables.get(match[1])
-        if not grid or text_key(match[2]) != text_key(grid.caption):
-            return None
-    return match
+    if not (match := _SPACED_CAPTION.fullmatch(source)):
+        return None
+    # The PDF grid records only the first line of a wrapped caption.
+    grid = paper.tables.get(match[1])
+    if grid and (title := _title(grid.caption)):
+        return match if _title(match[2]).startswith(title) else None
+    # Without a grid, a matching translated label keeps the --tables fallback.
+    # In prose a Korean particle normally follows the number ("표 3.1에서").
+    translated = table_caption(translation)
+    return match if translated and translated[1] == match[1] else None
 
 
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:

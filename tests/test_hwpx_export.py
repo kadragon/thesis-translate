@@ -1771,6 +1771,67 @@ def test_compound_table_reference_in_prose(
     ]
 
 
+@pytest.mark.parametrize("grid", [True, False])
+def test_wrapped_compound_caption(tmp_path: Path, grid: bool) -> None:
+    pdf = tmp_path / "paper.pdf"
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    _one_page_pdf(
+        pdf,
+        _caption(50, 100, "Learning Again")
+        + _caption(50, 140, "Table 3.1 shows the results.")
+        + _caption(50, 175, "Table 3.1 Descriptive statistics of the")
+        + _caption(50, 190, "study sample")
+        + (_boxed_grid(50, 200, 550, 320, "Group Score A 10") if grid else ""),
+    )
+    source.write_text(
+        "p.1\nLearning Again\nTable 3.1 shows the results.\n"
+        "Table 3.1 Descriptive statistics of the study sample\n"
+        "p.2\nTable 3.1 Descriptive statistics of the study sample (continued)\nEnd.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.1\n다시 배우기\n표 3.1에서 결과를 볼 수 있다.\n표 3.1 표본의 기술 통계\n"
+        "p.2\n표 3.1 표본의 기술 통계 (계속)\n끝.\n",
+        encoding="utf-8",
+    )
+    command = ["hwpx", str(pdf), str(source), str(korean)]
+    if not grid:
+        assert main(command) == 1
+        tables = tmp_path / "tables.json"
+        tables.write_text(
+            '{"3.1":{"rows":[["집단","점수"],["A","10"]]}}', encoding="utf-8"
+        )
+        command.extend(["--tables", str(tables)])
+
+    assert main(command) == 0
+
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[-5:] == [
+        "표 3.1에서 결과를 볼 수 있다.",
+        "표 3.1. 표본의 기술 통계",
+        "GroupScoreA10" if grid else "집단점수A10",
+        "[p.2]",
+        "끝.",
+    ]
+
+
+def test_prose_alone_cannot_confirm_a_manual_table(tmp_path: Path) -> None:
+    pdf = tmp_path / "paper.pdf"
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    tables = tmp_path / "tables.json"
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text("Learning Again\nTable 3.1 shows results.", encoding="utf-8")
+    korean.write_text("다시 배우기\n표 3.1에서 결과를 볼 수 있다.", encoding="utf-8")
+    tables.write_text('{"3.1":{"rows":[["A"]]}}', encoding="utf-8")
+    command = ["hwpx", str(pdf), str(source), str(korean)]
+
+    assert main([*command, "--tables", str(tables)]) == 1
+    assert main(command) == 0
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.
