@@ -53,15 +53,50 @@ _KEYWORDS = re.compile(
 _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 
 
+def _source_term(forms: dict[str, str], source: str) -> str:
+    folded = source.casefold()
+    for form, term in forms.items():
+        # An inferred acronym plural like ITs must not match "its".
+        sensitive = term.isupper() and form != term
+        word = form if sensitive else form.casefold()
+        if re.search(
+            rf"(?<!\w){re.escape(word)}(?!\w)", source if sensitive else folded
+        ):
+            return term
+    return ""
+
+
+def _includes_gloss(annotation: str, form: str, term: str) -> bool:
+    """Keep expanded glosses and acronyms, including their extra information."""
+    if re.search(rf"(?<!\w){re.escape(form.casefold())}(?!\w)", annotation.casefold()):
+        return True
+    initials = "".join(word[0] for word in term.split()).upper()
+    return len(initials) > 1 and bool(
+        re.search(rf"(?<!\w){re.escape(initials)}s?(?!\w)", annotation)
+    )
+
+
 class _TermNotes:
     def __init__(self, terms: list[dict[str, str]]) -> None:
-        self.terms: dict[str, list[str]] = {}
+        self.forms: dict[str, dict[str, str]] = {}
         for entry in terms:
             original, korean = entry["term"], entry["translation"]
             if korean.casefold() != original.casefold() and korean.strip():
-                self.terms.setdefault(korean, []).append(original)
+                self.forms.setdefault(korean, {})[original] = original
+
+        # Map regular plurals to the same first-use key, after all exact entries.
+        registered = {entry["term"].casefold() for entry in terms}
+        for forms in self.forms.values():
+            for term in list(forms):
+                if not re.search(r"[a-zA-Z]$", term):
+                    continue
+                takes_es = term.casefold().endswith(("s", "x", "z", "ch", "sh"))
+                plural = term + ("es" if takes_es else "s")
+                if plural.casefold() not in registered:
+                    forms[plural] = term
+
         self.used: set[str] = set()
-        keys = sorted(self.terms, key=len, reverse=True)
+        keys = sorted(self.forms, key=len, reverse=True)
         self.pattern = (
             re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, keys)) + ")" + _TERM_END)
             if keys
@@ -73,38 +108,35 @@ class _TermNotes:
             yield translation, False
             return
         cursor = 0
-        source = source.casefold()
         for match in self.pattern.finditer(translation):
             if match.start() < cursor:
                 continue
             existing = _ANNOTATION.match(translation[match.end() :])
-            originals = self.terms[match[0]]
-            original = next(
-                (
-                    term
-                    for term in originals
-                    if existing and term.casefold() == existing[1].strip().casefold()
-                ),
-                "",
-            )
-            end = match.end() + (existing.end() if original and existing else 0)
-            if not original:
-                original = next(
-                    (
-                        term
-                        for term in originals
-                        if re.search(
-                            rf"(?<!\w){re.escape(term.casefold())}(?!\w)", source
-                        )
-                    ),
-                    "",
-                )
-            if not original:
-                continue
+            forms = self.forms[match[0]]
+            annotation = existing[1].strip() if existing else ""
+            end = match.end()
+            for form, original in forms.items():
+                if existing and form.casefold() == annotation.casefold():
+                    end += existing.end()
+                    if form == original:
+                        annotation = original
+                    break
+            else:
+                original = _source_term(forms, source)
+                if not original:
+                    continue
+                if existing and any(
+                    _includes_gloss(annotation, candidate, original)
+                    for candidate, term in forms.items()
+                    if term == original
+                ):
+                    self.used.add(original.casefold())
+                    continue
+                annotation = original
             yield translation[cursor : match.end()], False
             if original.casefold() not in self.used:
                 self.used.add(original.casefold())
-                yield f"({original})", True
+                yield f"({annotation})", True
             cursor = end
         if cursor < len(translation):
             yield translation[cursor:], False
