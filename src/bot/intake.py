@@ -32,6 +32,16 @@ _PDF_HEADER = b"%PDF-"
 _HEADER_WINDOW = 1024
 _UNSAFE = re.compile(r"[^\w .,()\-]")
 _DEFAULT_STEM = "paper"
+_TEXT_SUFFIXES = ("_en.txt", "_ko.txt")
+# In shared mode the skill and exporter also read or replace these files.
+_SHARED_SUFFIXES = (
+    *_TEXT_SUFFIXES,
+    "_ko.hwpx",
+    "_tables.json",
+    "_tables_ko.json",
+    "_terms.json",
+    "_review.md",
+)
 _PAGES = re.compile(r"^Pages:\s+(\d+)\s*$", re.MULTILINE)
 PDFINFO_TIMEOUT_SECONDS = 10
 # pdfinfo parses an untrusted upload: as root, drop to nobody first.
@@ -154,13 +164,21 @@ class Intake:
         )
 
     def _free_stem(self, stem: str, job_id: str) -> str:
-        taken = (
-            stem in self._queue.stems()
-            or (self._inbox / f"{stem}.pdf").exists()
+        suffixes = _SHARED_SUFFIXES if self._outputs is None else _TEXT_SUFFIXES
+        reserved = self._queue.stems()
+        candidate = stem
+        attempt = 0
+        while (
+            candidate in reserved
+            or (self._inbox / f"{candidate}.pdf").exists(follow_symlinks=False)
             or any(
-                (self._workdir / f"{stem}{suffix}").exists()
-                for suffix in ("_en.txt", "_ko.txt")
+                (self._workdir / f"{candidate}{suffix}").exists(follow_symlinks=False)
+                for suffix in suffixes
             )
-            or (self._outputs is not None and (self._outputs / stem).exists())
-        )
-        return f"{stem}_{job_id}" if taken else stem
+            or (self._outputs is not None and (self._outputs / candidate).exists())
+        ):
+            attempt += 1
+            candidate = f"{stem}_{job_id}"
+            if attempt > 1:
+                candidate += f"_{attempt}"
+        return candidate

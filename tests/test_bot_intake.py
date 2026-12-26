@@ -231,6 +231,44 @@ def test_existing_outputs_get_job_id_suffix_instead_of_overwrite(tmp_path):
     assert (tmp_path / "Lacy 2022_en.txt").read_text(encoding="utf-8") == "hand cleanup"
 
 
+@pytest.mark.parametrize(
+    "suffix",
+    ["_ko.hwpx", "_tables.json", "_tables_ko.json", "_terms.json", "_review.md"],
+)
+def test_shared_intake_reserves_existing_paper_files(tmp_path, suffix):
+    existing = tmp_path / f"Lacy 2022{suffix}"
+    existing.write_bytes(b"saved")
+    intake, queue = _intake(tmp_path)
+
+    intake.accept(OWNER, _doc())
+
+    assert queue.pending()[0].stem == "Lacy 2022_j1"
+    assert existing.read_bytes() == b"saved"
+
+
+def test_intake_skips_occupied_job_suffix(tmp_path):
+    inbox = tmp_path / "inbox"
+    inbox.mkdir()
+    for stem in ("Lacy 2022", "Lacy 2022_j1"):
+        (inbox / f"{stem}.pdf").write_bytes(b"saved")
+    intake, queue = _intake(tmp_path)
+
+    intake.accept(OWNER, _doc())
+
+    assert (inbox / "Lacy 2022_j1.pdf").read_bytes() == b"saved"
+    assert queue.pending()[0].pdf_path.read_bytes() == PDF_BYTES
+    assert queue.pending()[0].stem == "Lacy 2022_j1_2"
+
+
+def test_isolated_intake_ignores_unrelated_shared_export(tmp_path):
+    (tmp_path / "Lacy 2022_ko.hwpx").write_bytes(b"saved")
+    intake, queue = _intake(tmp_path, outputs=tmp_path / "outputs")
+
+    intake.accept(OWNER, _doc())
+
+    assert queue.pending()[0].stem == "Lacy 2022"
+
+
 def test_same_name_twice_in_queue_gets_distinct_stems(tmp_path):
     intake, queue = _intake(tmp_path)
 
