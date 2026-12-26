@@ -96,10 +96,15 @@ class TelegramClient:
             for name, value in fields.items()
         ]
         filename = path.name.replace('"', "_")
+        media_type = (
+            "text/plain; charset=utf-8"
+            if path.suffix == ".txt"
+            else "application/octet-stream"
+        )
         parts.append(
             f"--{boundary}\r\nContent-Disposition: form-data; "
             f'name="document"; filename="{filename}"\r\n'
-            "Content-Type: text/plain; charset=utf-8\r\n\r\n".encode()
+            f"Content-Type: {media_type}\r\n\r\n".encode()
             + path.read_bytes()
             + f"\r\n--{boundary}--\r\n".encode()
         )

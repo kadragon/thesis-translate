@@ -411,6 +411,28 @@ def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):
     assert "표 3" in last
 
 
+@pytest.mark.parametrize("stage", ["verify", "hwpx"])
+@pytest.mark.parametrize("padding", [0, 2985])
+def test_delivery_redacts_diagnostics(tmp_path, caplog, stage, padding):
+    ko = _write_outputs(tmp_path)
+    secret = "example-secret-sensitive-tail"
+    # A long diagnostic puts the clipping boundary inside the secret.
+    output = secret + " " + "x" * padding + " reason"
+    results = (
+        [_verify(1, output)] if stage == "verify" else [_verify(0), _hwpx(1, output)]
+    )
+    run = FakeRun(_claude_ok(), *results)
+    runner, notifier = _runner(tmp_path, run, {"CLAUDE_CODE_OAUTH_TOKEN": secret})
+
+    runner(JOB)
+
+    assert [doc[1] for doc in notifier.documents] == ([] if stage == "verify" else [ko])
+    message = notifier.messages[-1][1]
+    assert "reason" in message
+    assert "tail" not in message
+    assert "tail" not in caplog.text
+
+
 def test_old_hwpx_that_cannot_be_removed_sends_the_txt_and_says_why(tmp_path):
     ko = _write_outputs(tmp_path)
     (tmp_path / "Lacy 2022_ko.hwpx").mkdir()  # unlink() raises OSError
