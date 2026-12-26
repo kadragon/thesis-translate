@@ -467,6 +467,31 @@ def test_plural_first_use(inputs: tuple[Path, Path, Path], gloss: str) -> None:
     assert "학급에 맞는 모델을 골랐다." in paragraphs
 
 
+@pytest.mark.parametrize("gloss", ["large language models, LLMs", "LLM"])
+def test_plural_acronym_gloss(inputs: tuple[Path, Path, Path], gloss: str) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nWe use large language models (LLMs).\n"
+        "We train a large language model.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        f"p.452\n다시 배우기\n대규모 언어 모델({gloss})을 쓴다.\n"
+        "대규모 언어 모델을 훈련한다.\n",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"large language model","translation":"대규모 언어 모델"}]',
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    paragraphs = [_text(p) for p in section.findall("{*}p")]
+    assert f"대규모 언어 모델({gloss})을 쓴다." in paragraphs
+    assert "대규모 언어 모델을 훈련한다." in paragraphs
+
+
 def test_exact_plural_term(inputs: tuple[Path, Path, Path]) -> None:
     pdf, source, korean = inputs
     source.write_text(
