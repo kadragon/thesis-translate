@@ -98,7 +98,7 @@ _BACK_MATTER = re.compile(
     r"|^(?:(?-i:A)uthor contributions|(?-i:L)icense and terms|STAR[+ ]methods):?$",
     re.IGNORECASE,
 )
-_FIGURE_CAPTION = re.compile(
+FIGURE_CAPTION = re.compile(
     r"^(?:fig(?:ure)?\.?|figura|그림)\s+(?:\d+|(?-i:[IVXLC]+))\s*[.:]",
     re.IGNORECASE,
 )
@@ -328,7 +328,7 @@ def follows_references(text: str) -> bool:
     return bool(
         is_back_matter_heading(text)
         or table_caption(text)
-        or _FIGURE_CAPTION.match(text)
+        or FIGURE_CAPTION.match(text)
         or _PUBLISHER_NOTE.match(_HEADING_MARKUP.sub("", text))
     )
 
@@ -1458,7 +1458,7 @@ def _paper(pdf: pdfplumber.PDF) -> PaperPDF:
             ):
                 key = text_key(text)
                 paper.headings[key] = 2
-                if not (TABLE_NOTE.match(text) or _FIGURE_CAPTION.match(text)):
+                if not (TABLE_NOTE.match(text) or FIGURE_CAPTION.match(text)):
                     paper.heading_lines.setdefault(page.page_number, set()).add(key)
     tagged_levels: dict[str, int] = {}
     tagged = _tagged_content(pdf, tagged_levels)
