@@ -1729,6 +1729,34 @@ def test_running_text_with_a_page_number_is_not_a_reference(tmp_path: Path):
     assert references == [text_key(entry + "Journal 13, 45. Another journal 13.")]
 
 
+@pytest.mark.parametrize("number", ["1.1", "1-2", "2.3.4"])
+def test_compound_table_reference_in_prose(tmp_path: Path, number: str) -> None:
+    pdf = tmp_path / "paper.pdf"
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    reference = f"Table {number} shows the results."
+    caption = f"Table {number}. 2 groups"
+    _one_page_pdf(
+        pdf,
+        _caption(50, 100, "Learning Again")
+        + _caption(50, 140, reference)
+        + _caption(50, 190, caption)
+        + _boxed_grid(50, 200, 550, 320, "Group Score A 10"),
+    )
+    source.write_text(
+        f"p.1\nLearning Again\n{reference}\n{caption}\n", encoding="utf-8"
+    )
+    prose = f"표 {number}에서 결과를 볼 수 있다."
+    title = f"표 {number}. 2개 집단"
+    korean.write_text(f"p.1\n다시 배우기\n{prose}\n{title}\n", encoding="utf-8")
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[-3:] == [prose, title, "GroupScoreA10"]
+
+
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
     pdf = tmp_path / "paper.pdf"
     # A caption in the right column above a boxed key-points grid in the left one.

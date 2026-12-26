@@ -48,8 +48,9 @@ _LINE_SLACK = 2  # lines side by side start about this close together
 _SECTION_GAP = 40  # beside a heading across both columns, from line to line
 _WORD_GAP = 0.13  # of the text size; some PDFs have no space characters
 
+# Keep the whole number: "Table 1.2 shows ..." cannot backtrack to "Table 1.".
 TABLE_CAPTION = re.compile(
-    r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*|(?-i:[IVXLC]+))"
+    r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*+|(?-i:[IVXLC]+))"
     r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
