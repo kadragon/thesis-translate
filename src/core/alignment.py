@@ -36,9 +36,11 @@ _REFERENCE_SEPARATORS = str.maketrans(
     "\u2010\u2011\u2012\u2013\u2014\u2212\u223c\u301c\uff5e", "--~-~~~~~"
 )
 _RANGE_START = re.compile(r"(?:\s*[-~]\s*|\s+(?i:to|through)\s+)(?:\d|[IVXLC]+\b)")
-_LIST_ITEM = re.compile(
-    rf"\s*(?i:,\s*(?:and\b)?|and\b|&)\s*(\d+(?:\.\d+)*+{_TABLE_END})"
-)
+_LIST_ITEM_START = r"\s*(?i:,\s*(?:and\b)?|and\b|&)\s*(\d+(?:\.\d+)*+"
+_LIST_ITEM = {
+    "그림": re.compile(_LIST_ITEM_START + r"\b)"),
+    "표": re.compile(_LIST_ITEM_START + _TABLE_END + ")"),
+}
 # Capture the plural suffix separately: "Figures 1-3" denotes a range.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
@@ -220,12 +222,12 @@ def _list_label(label: str) -> tuple[str, int]:
     return prefix + dot, int(number)
 
 
-def _list_end(source: str, pos: int, first: str) -> str | None:
+def _list_end(source: str, pos: int, first: str, korean: str) -> str | None:
     """Only consecutive labels can collapse into a hyphenated range."""
     if not first[0].isdecimal():
         return None
     end = None
-    while item := _LIST_ITEM.match(source, pos):
+    while item := _LIST_ITEM[korean].match(source, pos):
         try:
             prefix, value = _list_label(end or first)
             if _list_label(item[1]) != (prefix, value + 1):
@@ -273,7 +275,7 @@ def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> lis
                 original = src[match.start(2) : match.end(2)]
                 literal = _reference_literal(number, korean, "\u2013" in original)
                 if not is_range and (
-                    end := _list_end(source_refs, match.end(), number)
+                    end := _list_end(source_refs, match.end(), number, korean)
                 ):
                     literal += rf"(?:-{_reference_literal(end, korean, False)})?"
                 # Compact figure panels (Fig.2a) still compare by number only.

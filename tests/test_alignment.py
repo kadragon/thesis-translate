@@ -186,6 +186,8 @@ def test_find_percent_unit_mismatches(source_text, translation_text, expected):
         ("Table 3.1 and 3.2", "표 3.1\u20133.2", ""),
         ("Table 3.9 and 3.10", "표 3.9-3.10", ""),
         ("Figure 1.2, 1.3, and 1.4", "그림 1.2-1.4", ""),
+        ("Figure 1 and 2(a) show", "그림 1-2(a)는", ""),
+        ("Fig. 1, 2 and 3(b)", "그림 1-3(b)", ""),
         ("Table 2a and 2b", "표 2a-2b", ""),
         ("Table 3.1(a) and 3.1(b)", "표 3.1A-3.1B", ""),
         ("Table 3.1 and 3.2", "표 3.1-3.3", "표 3.1"),
