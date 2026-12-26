@@ -26,7 +26,11 @@ job_running() {
   # queued jobs start right after, so an empty /jobs means an idle bot.
   bot_running || return 1
   local jobs
-  jobs=$(docker compose exec -T thesis-bot ls -A /jobs) || exit 1
+  if ! jobs=$(docker compose exec -T thesis-bot ls -A /jobs); then
+    # A crash between ps and exec leaves no job to protect.
+    bot_running || return 1
+    exit 1
+  fi
   [ -n "$jobs" ]
 }
 
@@ -62,16 +66,18 @@ main() {
       echo "CI가 아직 통과하지 않아 배포를 미룹니다: ${target:0:7}"
       exit 0
     fi
-    if job_running; then
-      echo "번역 작업이 진행 중이라 배포를 미룹니다: ${target:0:7}"
-      exit 0
-    fi
   fi
   git merge --ff-only "$target"
   # A local branch ahead of the target also satisfies --ff-only.
   if [ "$(git rev-parse HEAD)" != "$target" ]; then
     echo "로컬 main이 배포 대상과 달라 배포를 중단합니다." >&2
     exit 1
+  fi
+
+  # The target may repair a broken Compose file in the previous checkout.
+  if $auto && job_running; then
+    echo "번역 작업이 진행 중이라 배포를 미룹니다: ${target:0:7}"
+    exit 0
   fi
 
   # Compose bind-mounts glossary.json; a missing source would be created as a directory.

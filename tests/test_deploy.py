@@ -19,8 +19,13 @@ if [[ "$2" = ps || "$2" = exec ]]; then
 fi
 case "$*" in
   "compose ps -q --status running thesis-bot")
+    [ -f "$state/broken_config" ] && [ ! -f new.txt ] && exit 1
     [ -f "$state/running" ] && echo container-id; exit 0 ;;
   "compose exec -T thesis-bot ls -A /jobs")
+    if [ -f "$state/crash" ]; then
+      rm "$state/running"
+      exit 1
+    fi
     [ -f "$state/busy" ] && echo job-id; exit 0 ;;
   "rm -f thesis-bot") touch "$state/removed"; exit 0 ;;
   "compose build")
@@ -199,3 +204,13 @@ def test_busy_bot_defers_auto_deploy(server):
 
     assert _deploy(checkout, env).returncode == 0
     assert _calls(state) == []
+
+
+@pytest.mark.parametrize("condition", ["crash", "broken_config"])
+def test_deploy_recovers_after_bot_or_config_failure(server, condition):
+    checkout, state, env = server
+    (state / "running").touch()
+    (state / condition).touch()
+
+    assert _deploy(checkout, env).returncode == 0
+    assert _calls(state) == ["build", "up"]

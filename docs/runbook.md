@@ -82,7 +82,8 @@ or crash-looping bot is redeployed on every run; to keep it down, stop the timer
 `scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
 refuses to run off `main`, with local changes, or without `.env`. It fast-forwards `main`
 and checks that `HEAD` matches the fetched target before building.
-A failed container or job status query stops deployment before the swap. The script
+Auto mode checks for jobs using the updated Compose file before building. A failed
+status query stops the swap unless a new query confirms the bot stopped. The script
 builds the image while the old bot keeps serving; then waits while `/jobs` in the
 container is non-empty (a job is running; queued jobs follow at once) — polling every
 minute, failing after `DEPLOY_WAIT_SECONDS` (default 5 h) — and only then removes the
