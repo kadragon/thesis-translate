@@ -36,8 +36,12 @@ _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
     (
         re.compile(
-            # In "a figure I drew", I is a pronoun. Keep compact Fig.2a labels.
-            r"\b(?!figure\s+I\s+[a-z])(?i:fig(?:ure)?(s?))\.?\s*"
+            # A period after the full word can start a new sentence ("figure. I").
+            r"\b(?!(?i:figures?)\.\s*[IVXLC])"
+            # In "the figures I drew" and "a figure I've drawn", I is a pronoun.
+            r"(?!figures?\s+I(?:\s+[a-z]|['\u2019][a-z]))"
+            r"(?i:fig(?:ure)?(s?))\.?\s*"
+            # Keep compact Fig.2a labels. Roman numerals need a separator.
             rf"(\d+{_REFERENCE_SUFFIX}|(?<=[.\s])[IVXLC]+{_REFERENCE_SUFFIX}\b)"
         ),
         "그림",
