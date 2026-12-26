@@ -298,6 +298,17 @@ def test_export_rejects_misalignment_before_creating_a_file(
     assert not korean.with_suffix(".hwpx").exists()
 
 
+def test_hwpx_rejects_translation_without_paragraphs(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    for path in (source, korean):
+        path.write_text("p.1\np.2\n", encoding="utf-8")
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 1
+    assert not korean.with_suffix(".hwpx").exists()
+
+
 def test_export_rejects_changed_cell_grid(
     inputs: tuple[Path, Path, Path], tmp_path: Path
 ) -> None:

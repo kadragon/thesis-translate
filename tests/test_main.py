@@ -135,6 +135,23 @@ def test_verify_passes_for_aligned_files(tmp_path):
     assert main(["verify", str(src), str(dst)]) == 0
 
 
+@pytest.mark.parametrize("text", ["", "  p.1\n\n  p.2\n\n"])
+def test_verify_rejects_translation_without_paragraphs(tmp_path, caplog, text):
+    src = _write(tmp_path / "paper_en.txt", text)
+    dst = _write(tmp_path / "paper_ko.txt", text)
+
+    with patch("src.main.configure_logging"):
+        assert main(["verify", src, dst]) == 1
+    assert "번역문에 문단이 없습니다" in caplog.text
+
+
+def test_verify_allows_empty_pages_with_content_elsewhere(tmp_path):
+    src = _write(tmp_path / "paper_en.txt", "p.1\np.2\nBody.\np.3\n")
+    dst = _write(tmp_path / "paper_ko.txt", "p.1\np.2\n본문.\np.3\n")
+
+    assert main(["verify", src, dst]) == 0
+
+
 def test_verify_fails_for_misaligned_files(tmp_path):
     src = tmp_path / "src.txt"
     dst = tmp_path / "dst.txt"

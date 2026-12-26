@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING
 
 from hwpx.errors import HwpxError
 
-from src.core.alignment import PAGE_MARKER, find_misalignments, load_terms, read_blocks
+from src.core.alignment import find_translation_problems, load_terms, read_blocks
 from src.core.hwpx_export import build_hwpx, prepare_translated_tables
 from src.core.paper_pdf import read_paper_pdf
 from src.utils.text_file import read_text
@@ -43,8 +43,8 @@ def _export(args: argparse.Namespace) -> int:
     output = args.output or args.translation.with_suffix(".hwpx")
     source = read_blocks(str(args.source))
     translation = read_blocks(str(args.translation))
-    problems = find_misalignments(source, translation)
-    if problems or not any(not PAGE_MARKER.fullmatch(text) for text in translation):
+    problems = find_translation_problems(source, translation)
+    if problems:
         logger.error("번역문 구조가 올바르지 않습니다. %s", "\n".join(problems))
         return 1
     try:
