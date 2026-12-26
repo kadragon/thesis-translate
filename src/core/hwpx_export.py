@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, replace
+from itertools import chain
 from math import ceil
 from typing import TYPE_CHECKING
 from unicodedata import east_asian_width
@@ -351,9 +352,16 @@ class _Document:
             fill_color="#D9D9D9" if header else None,
         )
 
-    def table(self, table: PaperTable, original: PaperTable, terms: _TermNotes) -> None:
-        caption = f"표 {table.number}" + (f". {table.caption}" if table.caption else "")
-        self.paragraph(caption, "caption")
+    def table(
+        self,
+        table: PaperTable,
+        original: PaperTable,
+        terms: _TermNotes,
+        source_title: str,
+    ) -> None:
+        label = f"표 {table.number}" + (". " if table.caption else "")
+        title = terms.runs(source_title, table.caption)
+        self.paragraph(label + table.caption, "caption", chain([(label, False)], title))
         native = self.document.add_table(
             len(table.rows),
             len(table.rows[0]),
@@ -515,12 +523,13 @@ def _table_with_translation(
 
 
 def _table_notes(
-    blocks: list[tuple[str, str, str]], captions: dict[int, str]
+    blocks: list[tuple[str, str, str]], captions: dict[int, re.Match[str]]
 ) -> tuple[dict[str, str], set[int]]:
     """Collect aligned notes from all parts before emitting the first caption."""
     notes: dict[str, list[str]] = {}
     consumed: set[int] = set()
-    for index, number in captions.items():
+    for index, caption in captions.items():
+        number = caption[1]
         for position in range(index + 1, len(blocks)):
             source, text, _ = blocks[position]
             if not TABLE_NOTE.fullmatch(source):
@@ -648,7 +657,7 @@ def _body(
 ) -> None:
     emitted: set[str] = set()
     captions = {
-        i: match[1]
+        i: match
         for i, (source, _, role) in enumerate(blocks)
         if role in {"body", "front"} and (match := TABLE_CAPTION.fullmatch(source))
     }
@@ -660,18 +669,19 @@ def _body(
         if role == "page":
             pending_page = text
             continue
-        number = captions.get(i)
-        if number in emitted:
+        caption = captions.get(i)
+        if caption and caption[1] in emitted:
             continue
         # A merged table can leave only its repeated caption on the next page.
         if pending_page and source:
             export.paragraph(pending_page, "page")
         pending_page = ""
-        if number:
+        if caption:
+            number = caption[1]
             table, original = _table_at(
                 number, text, notes.get(number, ""), paper, translations
             )
-            export.table(table, original, terms)
+            export.table(table, original, terms, caption[2] or original.caption)
             emitted.add(table.number)
         elif role == "reference":
             export.paragraph(text, role)
@@ -683,7 +693,7 @@ def _body(
             table = _table_with_translation(
                 original, translations.get(number, original), "", ""
             )
-            export.table(table, original, terms)
+            export.table(table, original, terms, original.caption)
 
 
 def build_hwpx(

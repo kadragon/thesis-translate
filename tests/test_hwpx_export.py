@@ -412,6 +412,35 @@ def test_flat_content_and_table_source_are_not_document_headings_or_citations(
     assert "https://example.org/paper" in _text(bibliography_box)
 
 
+@pytest.mark.parametrize("gloss", ["", "(study plan)"])
+def test_caption_first_use(inputs: tuple[Path, Path, Path], gloss: str) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "p.452\nLearning Again\nTable 1. Study plan\nWe follow a study plan.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        f"p.452\n다시 배우기\n표 1. 학습 계획{gloss}\n학습 계획을 따른다.\n",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"study plan","translation":"학습 계획"}]',
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    header, section = _parts(korean.with_suffix(".hwpx"))
+    paras = {_text(p): p for p in section.findall("{*}p")}
+    caption = paras["표 1. 학습 계획(study plan)"]
+    annotation = next(
+        r for r in caption.findall("{*}run") if _text(r) == "(study plan)"
+    )
+    char = annotation.attrib["charPrIDRef"]
+    assert _find(header, f".//{{*}}charPr[@id='{char}']").attrib["height"] == "800"
+    assert "학습 계획을 따른다." in paras
+    assert _text(section).count("(study plan)") == 1
+
+
 def test_annotations_skip_a_term_inside_a_longer_korean_word(
     inputs: tuple[Path, Path, Path],
 ) -> None:
