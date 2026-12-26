@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING
 
 from src.core.paper_pdf import (
     FIGURE_CAPTION,
+    SPACED_FIGURE,
     TABLE_NOTE,
     read_paper_pdf,
     table_caption,
@@ -256,7 +257,12 @@ def _furniture_key(text: str) -> str:
 
     Keep captions and notes: numbered labels can share the same letters.
     """
-    if table_caption(text) or FIGURE_CAPTION.match(text) or TABLE_NOTE.match(text):
+    if (
+        table_caption(text)
+        or FIGURE_CAPTION.match(text)
+        or SPACED_FIGURE.match(text)
+        or TABLE_NOTE.match(text)
+    ):
         return ""
     return "".join(char for char in text.casefold() if char.isalpha())
 

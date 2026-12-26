@@ -70,9 +70,15 @@ def _includes_gloss(annotation: str, form: str, term: str) -> bool:
     """Keep expanded glosses and acronyms, including their extra information."""
     if re.search(rf"(?<!\w){re.escape(form.casefold())}(?!\w)", annotation.casefold()):
         return True
-    initials = "".join(word[0] for word in term.split()).upper()
-    return len(initials) > 1 and bool(
-        re.search(rf"(?<!\w){re.escape(initials)}s?(?!\w)", annotation)
+    words = term.replace("-", " ").split()
+    initials = {
+        "".join(word[0] for word in term.split()).upper(),
+        "".join(word[0] for word in words).upper(),
+        "".join(word[0] for word in words if word.casefold() != "of").upper(),
+    }
+    return any(
+        len(abbr) > 1 and re.search(rf"(?<!\w){re.escape(abbr)}s?(?!\w)", annotation)
+        for abbr in initials
     )
 
 
@@ -391,6 +397,7 @@ class _Document:
         original: PaperTable,
         terms: _TermNotes,
         source_title: str,
+        notes: list[tuple[str, str]] | None = None,
     ) -> None:
         label = f"표 {table.number}" + (". " if table.caption else "")
         title = terms.runs(source_title, table.caption)
@@ -433,7 +440,12 @@ class _Document:
                 p = cell.paragraphs[0]
                 self._apply(p, role)
                 self._runs(p, role, terms.runs(source_text or "", cell_text))
-        if table.note:
+        if notes:
+            runs = chain.from_iterable(
+                terms.runs(source, text) for source, text in notes
+            )
+            self.paragraph("".join(text for _, text in notes), "note", runs)
+        elif table.note:
             self.paragraph(
                 f"주. {table.note}",
                 "note",
@@ -545,21 +557,21 @@ def _verify_table_cells(grid: PaperTable, rows: list[list[str | None]]) -> None:
 
 
 def _table_with_translation(
-    original: PaperTable, extra: PaperTable, caption: str, note: str
+    original: PaperTable, extra: PaperTable, caption: str
 ) -> PaperTable:
     return replace(
         original,
         rows=extra.rows,
         caption=caption or extra.caption or original.caption,
-        note=note or extra.note or original.note,
+        note=extra.note or original.note,
     )
 
 
 def _table_notes(
     blocks: list[tuple[str, str, str]], captions: dict[int, re.Match[str]]
-) -> tuple[dict[str, str], set[int]]:
-    """Collect aligned notes from all parts before emitting the first caption."""
-    notes: dict[str, list[str]] = {}
+) -> tuple[dict[str, list[tuple[str, str]]], set[int]]:
+    """Keep each translated note paired with its source across table parts."""
+    notes: dict[str, list[tuple[str, str]]] = {}
     consumed: set[int] = set()
     for index, caption in captions.items():
         number = caption[1]
@@ -567,18 +579,41 @@ def _table_notes(
             source, text, _ = blocks[position]
             if not TABLE_NOTE.fullmatch(source):
                 break
-            translated = TABLE_NOTE.fullmatch(text)
-            notes.setdefault(number, []).append(translated[1] if translated else text)
+            notes.setdefault(number, []).append((source, text))
             consumed.add(position)
-    return {
-        number: " ".join(dict.fromkeys(parts)) for number, parts in notes.items()
-    }, consumed
+    return {number: _join_notes(parts) for number, parts in notes.items()}, consumed
+
+
+def _join_notes(parts: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Share a note prefix until the attribution changes."""
+    result: list[tuple[str, str]] = []
+    seen = set()
+    was_source = False
+    for source, text in parts:
+        translated = TABLE_NOTE.fullmatch(text)
+        body = translated[1] if translated else text
+        attribution = bool(
+            translated
+            and text.casefold().startswith(("출처", "source", "fuente", "fonte"))
+        )
+        key = (attribution, body)
+        if key in seen:
+            continue
+        seen.add(key)
+        if attribution and len(parts) > 1:
+            part = text
+        elif not result or was_source:
+            part = f"주. {body}"
+        else:
+            part = body
+        result.append((source, (" " if result else "") + part))
+        was_source = attribution
+    return result
 
 
 def _table_at(
     number: str,
     text: str,
-    note: str,
     paper: PaperPDF,
     translations: dict[str, PaperTable],
 ) -> tuple[PaperTable, PaperTable]:
@@ -589,7 +624,7 @@ def _table_at(
         raise ValueError(msg)
     translated_caption = table_caption(text)
     title = (translated_caption[2] or "") if translated_caption else text
-    return _table_with_translation(original, extra or original, title, note), original
+    return _table_with_translation(original, extra or original, title), original
 
 
 def _citation_start(blocks: list[tuple[str, str]]) -> int:
@@ -717,10 +752,14 @@ def _body(
         pending_page = ""
         if caption:
             number = caption[1]
-            table, original = _table_at(
-                number, text, notes.get(number, ""), paper, translations
+            table, original = _table_at(number, text, paper, translations)
+            export.table(
+                table,
+                original,
+                terms,
+                caption[2] or original.caption,
+                notes.get(number),
             )
-            export.table(table, original, terms, caption[2] or original.caption)
             emitted.add(table.number)
         elif role == "reference":
             export.paragraph(text, role)
@@ -730,7 +769,7 @@ def _body(
     for number, original in paper.tables.items():
         if number not in emitted:
             table = _table_with_translation(
-                original, translations.get(number, original), "", ""
+                original, translations.get(number, original), ""
             )
             export.table(table, original, terms, original.caption)
 
