@@ -20,7 +20,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from src.main import GLOSSARY_ENV
+from src.main import GLOSSARY_ENV, PLAIN_LOG_ENV
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -533,7 +533,7 @@ class ClaudeRunner:
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**place.env, "COLUMNS": "200"},
+            env={**place.env, PLAIN_LOG_ENV: "1"},
             check=False,
             **place.ids,
         )
