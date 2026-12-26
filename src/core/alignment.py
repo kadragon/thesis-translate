@@ -27,11 +27,15 @@ _PERCENT_EXPRESSION = re.compile(
     r"|%|퍼센트|percent\b)",
     re.IGNORECASE,
 )
-# (source pattern, Korean label) for figure/table references.
+_REFERENCE_SUFFIX = r"(?:[.-]\d+)*+"
+# Distinguish hyphens in identifiers from dashes used to express ranges.
+_REFERENCE_SEPARATORS = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212", "--~~~~")
+_RANGE_START = re.compile(r"\s*~\s*\d")
+# Capture the plural suffix separately: "Figures 1-3" denotes a range.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
-    (re.compile(r"\b(?i:fig(?:ure)?s?)\.?\s*(\d+)"), "그림"),
-    (re.compile(r"\b(?i:tables?)\s+(\d+|[IVXLC]+)\b"), "표"),
+    (re.compile(rf"\b(?i:fig(?:ure)?(s?))\.?\s*(\d+{_REFERENCE_SUFFIX})"), "그림"),
+    (re.compile(rf"\b(?i:table(s?))\s+((?:\d+|[IVXLC]+){_REFERENCE_SUFFIX})\b"), "표"),
 )
 
 
@@ -187,12 +191,24 @@ def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> lis
     """
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
-        found.extend(
-            f"{label} #{index}: {korean} {number} 없음: {src[:60]}"
-            for pattern, korean in _FIGURE_REFS
-            for number in dict.fromkeys(pattern.findall(src))
-            if not re.search(rf"{korean}\s*{number}(?![\dIVXLC])", dst)
-        )
+        source_refs = src.translate(_REFERENCE_SEPARATORS)
+        translated_refs = dst.translate(_REFERENCE_SEPARATORS)
+        for pattern, korean in _FIGURE_REFS:
+            missing: dict[str, None] = {}
+            for match in pattern.finditer(source_refs):
+                plural, identifier = match.groups()
+                # A range may be expanded into a list or use a different separator.
+                number = identifier.partition("-")[0] if plural else identifier
+                is_range = plural or _RANGE_START.match(source_refs, match.end())
+                continuation = r"\.\d" if is_range else r"[.-]\d"
+                literal = re.escape(number).replace(r"\-", r"(?:-|\s*~\s*)")
+                ref = rf"{korean}\s*{literal}(?![\dIVXLC]|{continuation})"
+                if not re.search(ref, translated_refs):
+                    missing[number] = None
+            found.extend(
+                f"{label} #{index}: {korean} {number} 없음: {src[:60]}"
+                for number in missing
+            )
     return found
 
 

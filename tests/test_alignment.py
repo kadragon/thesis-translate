@@ -144,6 +144,38 @@ def test_find_percent_unit_mismatches(source_text, translation_text, expected):
     ]
 
 
+@pytest.mark.parametrize(
+    ("source", "translation", "missing"),
+    [
+        ("Table 3\u20131 shows results.", "표 3-1은 결과를 제시한다.", ""),
+        ("Table 3-1.", "표 3\u20131.", ""),
+        ("Table 3\u20111.", "표 3-1.", ""),
+        ("Fig. 1-3 show results.", "그림 1~3은 결과를 제시한다.", ""),
+        ("Fig. 1\u20133.", "그림 1-3.", ""),
+        ("Table I-1 and Table III.2.", "표 I-1과 표 III.2.", ""),
+        ("Table III.2.", "표 III.3.", "표 III.2"),
+        ("Table 1 \u2014 2024 results", "표 1. 2024년 결과", ""),
+        ("Fig. 1\u20133 show", "그림 1 ~ 3은", ""),
+        ("Fig. 1\u20133 show", "그림 1, 2, 3은", ""),
+        ("Fig. 1 \u2013 3 show", "그림 1~3은", ""),
+        ("Figure 1 to 3 show", "그림 1~3은", ""),
+        ("Table 1, 2 and 3 show", "표 1~3은", ""),
+        ("Fig. 1 \u2013 3 show", "그림 1-3은", ""),
+        ("Table 3.1.", "표 3-1.", "표 3.1"),
+        ("Table 3-1.", "표 3-10.", "표 3-1"),
+        ("Figure 3.", "그림 3.1.", "그림 3"),
+        ("See Figures 1-3 and Figure 1.", "도해 1~3 및 도해 1.", "그림 1"),
+        ("Fig. 3.1.", "그림 3.1.2.", "그림 3.1"),
+        ("Figure 3-1.", "그림 3.", "그림 3-1"),
+        ("See table 3.1.2 and FIG. 3-2.", "그림 3-2와 표 3.1.2 참조.", ""),
+        ("Figures 1-3 and Tables 4\u20136.", "그림 1~3 및 표 4-6.", ""),
+    ],
+)
+def test_compound_reference_numbers(source, translation, missing):
+    expected = [f"p.1 #1: {missing} 없음: {source}"] if missing else []
+    assert find_figure_ref_mismatches(["p.1", source], ["p.1", translation]) == expected
+
+
 def test_find_figure_ref_mismatches_handles_roman_and_uppercase_refs():
     source = ["p.1", "TABLE III: Results (see FIG. 4).", "As Table IV shows."]
     translation = ["p.1", "표 III: 결과(그림 4 참조).", "Table IV에서 보듯이."]

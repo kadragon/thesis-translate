@@ -199,6 +199,21 @@ def _write(path, text):
     return str(path)
 
 
+def test_verify_warns_on_swapped_compound_references(tmp_path, caplog):
+    src = _write(
+        tmp_path / "paper_en.txt", "p.1\nTable 3.1 and Figure 3.2 show the results."
+    )
+    dst = _write(
+        tmp_path / "paper_ko.txt", "p.1\n표 3.2와 그림 3.1은 결과를 보여 준다."
+    )
+
+    with patch("src.main.configure_logging"):
+        assert main(["verify", src, dst]) == 0
+    assert "표 3.1 없음" in caplog.text
+    assert "그림 3.2 없음" in caplog.text
+    assert "숫자 불일치" not in caplog.text
+
+
 def test_verify_warns_on_number_figure_and_term_problems(tmp_path, caplog):
     src = _write(
         tmp_path / "paper_en.txt",
