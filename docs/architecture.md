@@ -93,9 +93,11 @@ Telegram ──long poll──▶ src/bot (receive, allowlist, queue)
   mode. Design: `docs/design/per-job-isolation.md`; image guarantees and the manual check:
   `docs/runbook.md`.
 - **Stem**: `sanitize_stem` keeps the base name only, maps unsafe characters to `_`, strips
-  leading `-`/`.` (no CLI flags), caps 120 chars. If `<stem>` is queued/running or
-  `inbox/<stem>.pdf`, `<stem>_en.txt`, `<stem>_ko.txt` exists, append `_<job_id>` instead of
-  `--force`.
+  leading `-`/`.` (no CLI flags), caps the stem at 150 UTF-8 bytes. Intake reserves stems
+  for queued and running jobs, inbox PDFs, source and translated text files, and isolated
+  output directories. In shared mode it also checks for an HWPX export, original and
+  translated table JSON, paper terms and review notes. On collision it appends
+  `_<job_id>`, then a counter if needed, checking each candidate before download.
 - **Content check**: after download the file must carry `%PDF-` in its first 1024 bytes;
   otherwise it is deleted and the user told.
 - **Result gate** (`ClaudeRunner._deliver`): after Claude exits 0, require `<stem>_ko.txt`,
