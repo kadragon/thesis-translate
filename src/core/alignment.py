@@ -228,15 +228,17 @@ def _list_end(source: str, pos: int, first: str) -> str | None:
 
 def _reference_literal(number: str, korean: str, en_dash: bool) -> str:
     number = number.replace("(", "").replace(")", "")
-    separator = rf"\s*[-~]\s*(?:{korean}\s*)?"
+    # A range can repeat the label and brackets, e.g. [그림 1]~[그림 3].
+    after = r"[\]>\u3009]?\s*"
+    before = rf"\s*(?:[\[<\u3008]?{korean}\s*)?"
+    separator = rf"{after}[-~]{before}"
     literal = re.escape(number).replace(r"\-", separator)
     if korean == "표" and re.search(r"\d[A-Za-z]$", number):
         letter = f"(?i:{number[-1]})"
         literal = rf"{literal[:-1]}(?:{letter}|\({letter}\))"
     if en_dash and "-" in number:
-        # Expanded ranges can repeat the label, including its surrounding brackets.
         first = re.escape(number.partition("-")[0])
-        cue = rf"[\]>]?\s*(?:,|·|와|과|및|부터|에서|내지)\s*[\[<]?(?:{korean}\s*)?\d"
+        cue = rf"{after}(?:,|·|와|과|및|부터|에서|내지){before}\d"
         literal = rf"(?:{literal}|{first}(?={cue}))"
     return literal
 
