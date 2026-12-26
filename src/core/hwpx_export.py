@@ -558,8 +558,10 @@ def _reference_start(blocks: list[tuple[str, str]]) -> int | None:
     )
 
 
-def _reference_blocks(references: list[str]) -> Iterator[tuple[str, str, str]]:
-    yield "References", "참고문헌", "h1"
+def _reference_blocks(
+    heading: str, references: list[str]
+) -> Iterator[tuple[str, str, str]]:
+    yield heading, "참고문헌", "h1"
     for entry in references:
         yield entry, entry, "reference"
 
@@ -572,7 +574,7 @@ def _place_references(
     for index, (source, text) in enumerate(blocks):
         if index == start:
             in_references = True
-            yield from _reference_blocks(references)
+            yield from _reference_blocks("References", references)
             continue
         if follows_references(source):
             in_references = False
@@ -581,7 +583,8 @@ def _place_references(
         elif not references:
             yield source, source, "reference"
     if start is None and references:
-        yield from _reference_blocks(references)
+        # An appended bibliography has no source page of its own.
+        yield from _reference_blocks("", references)
 
 
 def _main_blocks(
@@ -634,21 +637,29 @@ def _body(
 ) -> None:
     emitted: set[str] = set()
     skip_note = False
+    pending_page = ""
     for i, (source, text, role) in enumerate(blocks):
         if skip_note:
             skip_note = False
             continue
-        caption = TABLE_CAPTION.fullmatch(source)
-        if caption and role in {"body", "front"}:
-            if caption[1] in emitted:
-                continue
+        if role == "page":
+            pending_page = text
+            continue
+        caption = TABLE_CAPTION.fullmatch(source) if role in {"body", "front"} else None
+        if caption and caption[1] in emitted:
+            continue
+        # A merged table can leave only its repeated caption on the next page.
+        if pending_page and source:
+            export.paragraph(pending_page, "page")
+        pending_page = ""
+        if caption:
             next_block = blocks[i + 1][:2] if i + 1 < len(blocks) else ("", "")
             table, original, skip_note = _table_at(
                 caption[1], text, next_block, paper, translations
             )
             export.table(table, original, terms)
             emitted.add(table.number)
-        elif role in {"page", "reference"}:
+        elif role == "reference":
             export.paragraph(text, role)
         else:
             export.paragraph(text, role, terms.runs(source, text))
@@ -684,13 +695,6 @@ def build_hwpx(
     )
     if title_index is not None:
         blocks = blocks[:title_index] + blocks[title_index + 1 :]
-    # A page left empty by cleanup (a cover sheet) would print a bare marker.
-    blocks = [
-        block
-        for i, block in enumerate(blocks)
-        if not PAGE_MARKER.fullmatch(block[0])
-        or (i + 1 < len(blocks) and not PAGE_MARKER.fullmatch(blocks[i + 1][0]))
-    ]
     visible = list(_main_blocks(blocks, paper))
     _body(export, paper, visible, tables, annotations)
     for citation in citations:
