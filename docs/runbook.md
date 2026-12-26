@@ -80,7 +80,9 @@ commit on the next run (the first run after this file appeared redeploys once). 
 or crash-looping bot is redeployed on every run; to keep it down, stop the timer first
 (`systemctl --user stop thesis-deploy.timer`). Run
 `scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
-refuses to run off `main`, with local changes, or without `.env`; fast-forwards `main`;
+refuses to run off `main`, with local changes, or without `.env`. It fast-forwards `main`
+and checks that `HEAD` matches the fetched target before building.
+A failed container or job status query stops deployment before the swap. The script
 builds the image while the old bot keeps serving; then waits while `/jobs` in the
 container is non-empty (a job is running; queued jobs follow at once) — polling every
 minute, failing after `DEPLOY_WAIT_SECONDS` (default 5 h) — and only then removes the

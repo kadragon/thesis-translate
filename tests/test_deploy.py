@@ -13,10 +13,16 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "deploy.sh"
 
 FAKE_DOCKER = """#!/usr/bin/env bash
 state="$FAKE_STATE"
+if [[ "$2" = ps || "$2" = exec ]]; then
+  [ -f "$state/fail_$2" ] && exit 1
+  [ -f "$state/calls" ] && [ -f "$state/fail_late_$2" ] && exit 1
+fi
 case "$*" in
   "compose ps -q --status running thesis-bot")
     [ -f "$state/running" ] && echo container-id; exit 0 ;;
-  "compose exec -T thesis-bot ls -A /jobs") exit 0 ;;
+  "compose exec -T thesis-bot ls -A /jobs")
+    [ -f "$state/busy" ] && echo job-id; exit 0 ;;
+  "rm -f thesis-bot") touch "$state/removed"; exit 0 ;;
   "compose build")
     echo build >> "$state/calls"
     [ -f "$state/fail_build" ] && exit 1; exit 0 ;;
@@ -154,3 +160,42 @@ def test_redeploys_recorded_commit_when_bot_is_not_running(server):
 
     assert result.returncode == 0, result.stdout
     assert _calls(state) == ["build", "up", "build", "up"]
+
+
+@pytest.mark.parametrize("probe", ["ps", "exec", "late_ps", "late_exec"])
+def test_failed_status_stops_deploy(server, probe):
+    checkout, state, env = server
+    (state / "running").touch()
+    (state / f"fail_{probe}").touch()
+
+    assert _deploy(checkout, env).returncode != 0
+    assert not (state / "removed").exists()
+    assert _calls(state) == (["build"] if probe.startswith("late_") else [])
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+
+def test_rejects_local_commit_ahead_of_target(server):
+    checkout, state, env = server
+    _git(checkout, "fetch", "origin")
+    _git(checkout, "merge", "--ff-only", "origin/main")
+    subprocess.run(
+        ["git", "commit", "--allow-empty", "-qm", "local"],
+        cwd=checkout,
+        env=env,
+        check=True,
+    )
+    local = _git(checkout, "rev-parse", "HEAD")
+
+    assert _deploy(checkout, env).returncode != 0
+    assert _git(checkout, "rev-parse", "HEAD") == local
+    assert _calls(state) == []
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+
+def test_busy_bot_defers_auto_deploy(server):
+    checkout, state, env = server
+    (state / "running").touch()
+    (state / "busy").touch()
+
+    assert _deploy(checkout, env).returncode == 0
+    assert _calls(state) == []
