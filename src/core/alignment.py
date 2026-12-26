@@ -23,7 +23,8 @@ _MIN_SOURCE_CHARS = 150
 _NUMBER = re.compile(r"\d{1,3}(?:,\d{3})+(?:\.\d+)?(?!\d)|\d+(?:\.\d+)?")
 _PERCENT_EXPRESSION = re.compile(
     rf"(?<!\d)(?P<number>[+\-\u2212]?(?:{_NUMBER.pattern}|\.\d+))\s*"
-    r"(?:(?P<point>%p(?![a-z])|percentage\s+points?\b|퍼센트\s*포인트)|%|percent\b)",
+    r"(?:(?P<point>%p(?![a-z])|percentage\s+points?\b|(?:%|퍼센트)\s*포인트)"
+    r"|%|퍼센트|percent\b)",
     re.IGNORECASE,
 )
 # (source pattern, Korean label) for figure/table references.
