@@ -473,6 +473,55 @@ def test_continuation_page_marker_tracks_visible_content(
         assert "[p.453]" not in texts
 
 
+@pytest.mark.parametrize(
+    ("first_note", "expected"),
+    [
+        ("", "주. 모든 단계."),
+        ("모든 단계.", "주. 모든 단계."),
+        ("첫 단계.", "주. 첫 단계. 모든 단계."),
+    ],
+)
+def test_continued_table_notes(tmp_path: Path, first_note: str, expected: str) -> None:
+    pdf = tmp_path / "paper.pdf"
+    original = "First part." if first_note == "첫 단계." else "All steps."
+    _pages_pdf(
+        pdf,
+        "BT /F1 20 Tf 50 742 Td (Learning Again) Tj ET\n"
+        + _caption(50, 590, "Table 1. Plan")
+        + _boxed_grid(50, 600, 550, 760, "Step Action 1 Learn")
+        + (_caption(50, 775, f"Note. {original}") if first_note else ""),
+        _caption(50, 90, "Table 1 (continued).")
+        + _boxed_grid(50, 100, 550, 300, "Step Action 2 Apply")
+        + _caption(50, 315, "Note. All steps."),
+    )
+    source = tmp_path / "paper_en.txt"
+    korean = tmp_path / "paper_ko.txt"
+    source.write_text(
+        "p.1\nLearning Again\nTable 1. Plan\n"
+        + (f"Note. {original}\n" if first_note else "")
+        + "p.2\nTable 1 (continued).\nNote. All steps.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "p.1\n다시 배우기\n표 1. 계획\n"
+        + (f"주. {first_note}\n" if first_note else "")
+        + "p.2\n표 1 (계속).\n주. 모든 단계.\n",
+        encoding="utf-8",
+    )
+
+    command = ["hwpx", str(pdf), str(source), str(korean)]
+    if first_note:
+        tables = tmp_path / "tables.json"
+        assert main(["hwpx-tables", str(pdf), "-o", str(tables)]) == 0
+        command.extend(["--tables", str(tables)])
+
+    assert main(command) == 0
+
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[texts.index("표 1. 계획") + 2 :] == [expected]
+
+
 def test_cli_returns_a_readable_error_for_malformed_pdfs(
     inputs: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:

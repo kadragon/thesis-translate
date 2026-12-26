@@ -514,13 +514,32 @@ def _table_with_translation(
     )
 
 
+def _table_notes(
+    blocks: list[tuple[str, str, str]], captions: dict[int, str]
+) -> tuple[dict[str, str], set[int]]:
+    """Collect aligned notes from all parts before emitting the first caption."""
+    notes: dict[str, list[str]] = {}
+    consumed: set[int] = set()
+    for index, number in captions.items():
+        if index + 1 == len(blocks):
+            continue
+        source, text, _ = blocks[index + 1]
+        if TABLE_NOTE.fullmatch(source):
+            translated = TABLE_NOTE.fullmatch(text)
+            notes.setdefault(number, []).append(translated[1] if translated else text)
+            consumed.add(index + 1)
+    return {
+        number: " ".join(dict.fromkeys(parts)) for number, parts in notes.items()
+    }, consumed
+
+
 def _table_at(
     number: str,
     text: str,
-    next_block: tuple[str, str],
+    note: str,
     paper: PaperPDF,
     translations: dict[str, PaperTable],
-) -> tuple[PaperTable, PaperTable, bool]:
+) -> tuple[PaperTable, PaperTable]:
     extra = translations.get(number)
     original = paper.tables.get(number) or extra
     if original is None:
@@ -528,15 +547,7 @@ def _table_at(
         raise ValueError(msg)
     translated_caption = TABLE_CAPTION.fullmatch(text)
     title = (translated_caption[2] or "") if translated_caption else text
-    has_note = bool(TABLE_NOTE.fullmatch(next_block[0]))
-    note_text = next_block[1] if has_note else ""
-    translated_note = TABLE_NOTE.fullmatch(note_text)
-    note = translated_note[1] if translated_note else note_text
-    return (
-        _table_with_translation(original, extra or original, title, note),
-        original,
-        has_note,
-    )
+    return _table_with_translation(original, extra or original, title, note), original
 
 
 def _citation_start(blocks: list[tuple[str, str]]) -> int:
@@ -636,26 +647,29 @@ def _body(
     terms: _TermNotes,
 ) -> None:
     emitted: set[str] = set()
-    skip_note = False
+    captions = {
+        i: match[1]
+        for i, (source, _, role) in enumerate(blocks)
+        if role in {"body", "front"} and (match := TABLE_CAPTION.fullmatch(source))
+    }
+    notes, consumed = _table_notes(blocks, captions)
     pending_page = ""
     for i, (source, text, role) in enumerate(blocks):
-        if skip_note:
-            skip_note = False
+        if i in consumed:
             continue
         if role == "page":
             pending_page = text
             continue
-        caption = TABLE_CAPTION.fullmatch(source) if role in {"body", "front"} else None
-        if caption and caption[1] in emitted:
+        number = captions.get(i)
+        if number in emitted:
             continue
         # A merged table can leave only its repeated caption on the next page.
         if pending_page and source:
             export.paragraph(pending_page, "page")
         pending_page = ""
-        if caption:
-            next_block = blocks[i + 1][:2] if i + 1 < len(blocks) else ("", "")
-            table, original, skip_note = _table_at(
-                caption[1], text, next_block, paper, translations
+        if number:
+            table, original = _table_at(
+                number, text, notes.get(number, ""), paper, translations
             )
             export.table(table, original, terms)
             emitted.add(table.number)
