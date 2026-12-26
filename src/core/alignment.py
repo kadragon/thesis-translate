@@ -75,6 +75,14 @@ def find_misalignments(source: list[str], translation: list[str]) -> list[str]:
     ]
 
 
+def find_translation_problems(source: list[str], translation: list[str]) -> list[str]:
+    """Check alignment and require at least one paragraph for delivery or export."""
+    problems = find_misalignments(source, translation)
+    if not problems and all(PAGE_MARKER.fullmatch(block) for block in translation):
+        return ["번역문에 문단이 없습니다."]
+    return problems
+
+
 def _labeled(blocks: list[str]) -> Iterator[tuple[str, int, str]]:
     """Yield ``(page label, paragraph number, block)`` for non-marker blocks."""
     label, index = _PREAMBLE, 0

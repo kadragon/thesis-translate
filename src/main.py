@@ -17,6 +17,7 @@ from src.core.alignment import (
     find_percent_unit_mismatches,
     find_term_shadows,
     find_term_violations,
+    find_translation_problems,
     find_untranslated,
     interleave,
     load_terms,
@@ -111,7 +112,7 @@ def _extract(args: argparse.Namespace) -> int:
 def _verify(args: argparse.Namespace) -> int:
     source = read_blocks(args.source)
     translation = read_blocks(args.translation)
-    problems = find_misalignments(source, translation)
+    problems = find_translation_problems(source, translation)
     for problem in problems:
         logger.error(problem)
     for block in find_untranslated(translation):
