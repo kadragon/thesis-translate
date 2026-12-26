@@ -468,9 +468,16 @@ def test_client_download_file_writes_bytes(tmp_path):
     assert request.full_url == "https://api.telegram.org/file/bott0k/documents/a.pdf"
 
 
-def test_client_send_document_uploads_multipart(tmp_path):
-    ko = tmp_path / "논문_ko.txt"
-    ko.write_text("  번역문\n", encoding="utf-8")
+@pytest.mark.parametrize(
+    ("suffix", "content", "media_type"),
+    [
+        ("txt", "  번역문\n".encode(), b"text/plain; charset=utf-8"),
+        ("hwpx", b"PK\x03\x04\xff", b"application/octet-stream"),
+    ],
+)
+def test_client_send_document_uploads_multipart(tmp_path, suffix, content, media_type):
+    ko = tmp_path / f"논문_ko.{suffix}"
+    ko.write_bytes(content)
 
     with patch(
         "src.bot.telegram_api.urlopen",
@@ -484,8 +491,8 @@ def test_client_send_document_uploads_multipart(tmp_path):
         "multipart/form-data; boundary="
     )
     body = request.data
-    assert "  번역문\n".encode() in body
-    assert 'filename="논문_ko.txt"'.encode() in body
+    assert b"Content-Type: " + media_type + b"\r\n\r\n" + content + b"\r\n" in body
+    assert f'filename="{ko.name}"'.encode() in body
     assert b'name="chat_id"\r\n\r\n111\r\n' in body
     assert "번역본".encode() in body
 

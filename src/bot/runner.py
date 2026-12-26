@@ -555,7 +555,7 @@ class ClaudeRunner:
         except (subprocess.TimeoutExpired, OSError) as exc:
             return f"hwpx를 실행하지 못했습니다: {exc}"
         if export.returncode != 0 or not output.is_file():
-            return _clip((export.stdout or "") + (export.stderr or ""), 3000)
+            return (export.stdout or "") + (export.stderr or "")
         return output
 
     def _deliver(
@@ -587,12 +587,13 @@ class ClaudeRunner:
             self._fail(
                 job,
                 "구조 검증(verify)에 실패해 번역본을 보내지 않습니다.\n\n"
-                + _clip(output, 3000),
+                + _clip(self._redact(output), 3000),
             )
             return
         exported = export()
         document = exported if isinstance(exported, Path) else translation
         if isinstance(exported, str):
+            exported = _clip(self._redact(exported), 3000)
             logger.warning("작업 %s: HWPX 변환 실패: %s", job.job_id, exported[:200])
         if document.stat().st_size > MAX_UPLOAD_BYTES:
             self._fail(
