@@ -425,6 +425,16 @@ def test_layout_drops_running_header_and_footer_repeated_across_pages():
     )
 
 
+def test_layout_keeps_numbered_figure_captions_at_edges():
+    def page(number):
+        caption = f"Figure {number}. Scores at week {number}."
+        return _page(_flow(_block(_line(50, 300, 740, caption))))
+
+    assert layout_to_text(_doc(page(1), page(2))) == (
+        "Figure 1. Scores at week 1.\fFigure 2. Scores at week 2.\f"
+    )
+
+
 def test_layout_drops_lines_inside_table_grids():
     page = _page(
         _flow(

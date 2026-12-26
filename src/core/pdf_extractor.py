@@ -13,7 +13,13 @@ from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from src.core.paper_pdf import TABLE_NOTE, read_paper_pdf, table_caption, text_key
+from src.core.paper_pdf import (
+    FIGURE_CAPTION,
+    TABLE_NOTE,
+    read_paper_pdf,
+    table_caption,
+    text_key,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
@@ -248,10 +254,9 @@ def _at_edge(line: _Line, height: float) -> bool:
 def _furniture_key(text: str) -> str:
     """Letters only, so page numbers in a running header do not matter.
 
-    Table captions and notes are never furniture (``Table 1.`` and ``Table 2.``
-    would share a key).
+    Keep captions and notes: numbered labels can share the same letters.
     """
-    if table_caption(text) or TABLE_NOTE.match(text):
+    if table_caption(text) or FIGURE_CAPTION.match(text) or TABLE_NOTE.match(text):
         return ""
     return "".join(char for char in text.casefold() if char.isalpha())
 
