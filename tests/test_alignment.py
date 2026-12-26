@@ -176,6 +176,32 @@ def test_compound_reference_numbers(source, translation, missing):
     assert find_figure_ref_mismatches(["p.1", source], ["p.1", translation]) == expected
 
 
+@pytest.mark.parametrize(
+    ("source", "translation", "missing"),
+    [
+        ("Figure III. Learning curves.", "그림 IV. 학습 곡선.", "그림 III"),
+        ("See Fig. II.", "결과를 참조하라.", "그림 II"),
+        ("Fig. I.", "그림 II.", "그림 I"),
+        ("Figure I shows results.", "그림 I은 결과를 보여 준다.", ""),
+        ("See FIG. IV and figure II.", "그림 IV와 그림 II를 보라.", ""),
+        ("A figure I drew.", "내가 그린 그림.", ""),
+        ("The figures I drew.", "내가 그린 그림들.", ""),
+        ("A figure I've drawn.", "내가 그린 그림.", ""),
+        ("The figures I\u2019ve drawn.", "내가 그린 그림들.", ""),
+        ("See the figure. I think so.", "그림을 보라. 그렇다.", ""),
+        ("See the figures. I agree.", "그림들을 보라. 동의한다.", ""),
+        ("See Fig.I.", "결과를 참조하라.", "그림 I"),
+        ("See Figure.2.", "결과를 참조하라.", "그림 2"),
+        ("The figure illustrates this.", "그림은 이를 보여 준다.", ""),
+        ("Figure Index", "그림 색인", ""),
+        ("See Fig.2a.", "결과를 참조하라.", "그림 2"),
+    ],
+)
+def test_roman_figure_references(source, translation, missing):
+    expected = [f"p.1 #1: {missing} 없음: {source}"] if missing else []
+    assert find_figure_ref_mismatches(["p.1", source], ["p.1", translation]) == expected
+
+
 def test_find_figure_ref_mismatches_handles_roman_and_uppercase_refs():
     source = ["p.1", "TABLE III: Results (see FIG. 4).", "As Table IV shows."]
     translation = ["p.1", "표 III: 결과(그림 4 참조).", "Table IV에서 보듯이."]

@@ -34,7 +34,18 @@ _RANGE_START = re.compile(r"\s*~\s*\d")
 # Capture the plural suffix separately: "Figures 1-3" denotes a range.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
-    (re.compile(rf"\b(?i:fig(?:ure)?(s?))\.?\s*(\d+{_REFERENCE_SUFFIX})"), "그림"),
+    (
+        re.compile(
+            # A period after the full word can start a new sentence ("figure. I").
+            r"\b(?!(?i:figures?)\.\s*[IVXLC])"
+            # In "the figures I drew" and "a figure I've drawn", I is a pronoun.
+            r"(?!figures?\s+I(?:\s+[a-z]|['\u2019][a-z]))"
+            r"(?i:fig(?:ure)?(s?))\.?\s*"
+            # Keep compact Fig.2a labels. Roman numerals need a separator.
+            rf"(\d+{_REFERENCE_SUFFIX}|(?<=[.\s])[IVXLC]+{_REFERENCE_SUFFIX}\b)"
+        ),
+        "그림",
+    ),
     (re.compile(rf"\b(?i:table(s?))\s+((?:\d+|[IVXLC]+){_REFERENCE_SUFFIX})\b"), "표"),
 )
 
