@@ -105,7 +105,10 @@ FIGURE_CAPTION = re.compile(rf"^{_FIGURE_LABEL}{_FIGURE_NUMBER}\s*[.:]", re.IGNO
 # At a page edge, protect spaced titles even without punctuation after the number.
 SPACED_FIGURE = re.compile(rf"^{_FIGURE_LABEL}\d+(?:[.-]\d+)+\s+\S", re.IGNORECASE)
 _JOINT_REFERENCE = re.compile(
-    rf"^(?:and|or|&|및|또는)\s+{_FIGURE_LABEL}{_FIGURE_NUMBER}", re.IGNORECASE
+    r"^(?:and|or|&|및|또는)\s+"
+    rf"(?:{_FIGURE_LABEL}|figs\.\s*|(?:figs|figures\.?|tables?|표)\s+)"
+    rf"{_FIGURE_NUMBER}(?![a-z])",
+    re.IGNORECASE,
 )
 # The text of the note can stand in the line of its heading.
 _PUBLISHER_NOTE = re.compile(

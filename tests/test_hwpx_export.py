@@ -661,6 +661,24 @@ def test_continued_table_notes(tmp_path: Path, first_note: str, expected: str) -
     assert texts[texts.index("표 1. 계획") + 2 :] == [expected]
 
 
+@pytest.mark.parametrize("note", ["", "실제 주"])
+def test_empty_note_fallback(inputs: tuple[Path, Path, Path], note: str) -> None:
+    pdf, source, korean = inputs
+    source.write_text("Learning Again\nTable 1. Plan\nNote.", encoding="utf-8")
+    korean.write_text("다시 배우기\n표 1. 계획\n주.", encoding="utf-8")
+    tables = pdf.with_suffix(".json")
+    tables.write_text(
+        json.dumps({"1": {"rows": [["단계", "활동"], ["1", "학습"]], "note": note}}),
+        encoding="utf-8",
+    )
+    command = ["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)]
+    assert main(command) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    expected = note or "Source note. This note continues."
+    assert texts[texts.index("표 1. 계획") + 2] == f"주. {expected}"
+
+
 def test_merged_note_gloss(tmp_path: Path) -> None:
     pdf = tmp_path / "paper.pdf"
     _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
@@ -2004,14 +2022,26 @@ def test_wrapped_compound_caption(tmp_path: Path, grid: bool) -> None:
 
 
 @pytest.mark.parametrize("manual", [False, True])
-def test_joint_reference(tmp_path: Path, *, manual: bool) -> None:
+@pytest.mark.parametrize(
+    ("label", "translated"),
+    [
+        ("Figure 2", "그림 2"),
+        ("Figures 2 and 3", "그림 2와 3"),
+        ("Figs. 2 and 3", "그림 2와 3"),
+        ("Table 3.2", "표 3.2"),
+        ("Tables 3.2 and 3.3", "표 3.2와 3.3"),
+    ],
+)
+def test_joint_reference(
+    tmp_path: Path, label: str, translated: str, *, manual: bool
+) -> None:
     pdf = tmp_path / "paper.pdf"
     source = tmp_path / "paper_en.txt"
     korean = tmp_path / "paper_ko.txt"
     _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
-    reference = "표 3.1 및 그림 2는 결과를 보여 준다."
+    reference = f"표 3.1 및 {translated}는 결과를 보여 준다."
     source.write_text(
-        "Learning Again\nTable 3.1 and Figure 2 show the results.\nMore prose."
+        f"Learning Again\nTable 3.1 and {label} show the results.\nMore prose."
         + ("\nTable 3.1. Descriptive statistics" if manual else ""),
         encoding="utf-8",
     )

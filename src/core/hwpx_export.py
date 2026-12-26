@@ -592,6 +592,8 @@ def _join_notes(parts: list[tuple[str, str]]) -> list[tuple[str, str]]:
     for source, text in parts:
         translated = TABLE_NOTE.fullmatch(text)
         body = translated[1] if translated else text
+        if not body.strip():
+            continue
         attribution = bool(
             translated
             and text.casefold().startswith(("출처", "source", "fuente", "fonte"))
