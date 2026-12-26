@@ -144,6 +144,24 @@ def test_find_percent_unit_mismatches(source_text, translation_text, expected):
     ]
 
 
+@pytest.mark.parametrize(
+    ("source", "translation", "missing"),
+    [
+        ("Table 3.1.", "표 3-1.", "표 3.1"),
+        ("Table 3-1.", "표 3-10.", "표 3-1"),
+        ("Figure 3.", "그림 3.1.", "그림 3"),
+        ("See Figures 1-3 and Figure 1.", "도해 1~3 및 도해 1.", "그림 1"),
+        ("Fig. 3.1.", "그림 3.1.2.", "그림 3.1"),
+        ("Figure 3-1.", "그림 3.", "그림 3-1"),
+        ("See table 3.1.2 and FIG. 3-2.", "그림 3-2와 표 3.1.2 참조.", ""),
+        ("Figures 1-3 and Tables 4\u20136.", "그림 1~3 및 표 4-6.", ""),
+    ],
+)
+def test_compound_reference_numbers(source, translation, missing):
+    expected = [f"p.1 #1: {missing} 없음: {source}"] if missing else []
+    assert find_figure_ref_mismatches(["p.1", source], ["p.1", translation]) == expected
+
+
 def test_find_figure_ref_mismatches_handles_roman_and_uppercase_refs():
     source = ["p.1", "TABLE III: Results (see FIG. 4).", "As Table IV shows."]
     translation = ["p.1", "표 III: 결과(그림 4 참조).", "Table IV에서 보듯이."]
