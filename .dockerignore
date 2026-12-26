@@ -7,6 +7,9 @@ inbox/
 *.pdf
 *.txt
 *_terms.json
+*_tables.json
+*_tables_ko.json
+*_ko.hwpx
 *_review.md
 htmlcov/
 .coverage
