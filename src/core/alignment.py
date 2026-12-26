@@ -28,8 +28,9 @@ _PERCENT_EXPRESSION = re.compile(
     re.IGNORECASE,
 )
 _REFERENCE_SUFFIX = r"(?:[.-]\d+)*+"
-# Treat typographic dashes and the Korean range separator as equivalent.
-_REFERENCE_DASH = re.compile(r"[~\u2010-\u2014\u2212]")
+# Distinguish hyphens in identifiers from dashes used to express ranges.
+_REFERENCE_SEPARATORS = str.maketrans("\u2010\u2011\u2012\u2013\u2014\u2212", "--~~~~")
+_RANGE_START = re.compile(r"\s*~\s*\d")
 # Capture the plural suffix separately: "Figures 1-3" denotes a range.
 _FIGURE_REFS = (
     # Any case for the word; Roman numerals stay uppercase so "table civil" is no ref.
@@ -190,15 +191,18 @@ def find_figure_ref_mismatches(source: list[str], translation: list[str]) -> lis
     """
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
-        source_refs = _REFERENCE_DASH.sub("-", src)
-        translated_refs = _REFERENCE_DASH.sub("-", dst)
+        source_refs = src.translate(_REFERENCE_SEPARATORS)
+        translated_refs = dst.translate(_REFERENCE_SEPARATORS)
         for pattern, korean in _FIGURE_REFS:
             missing: dict[str, None] = {}
-            for plural, identifier in pattern.findall(source_refs):
-                # Check the first reference of a range even if its dash changes.
+            for match in pattern.finditer(source_refs):
+                plural, identifier = match.groups()
+                # A range may be expanded into a list or use a different separator.
                 number = identifier.partition("-")[0] if plural else identifier
-                continuation = r"\.\d" if plural else r"[.-]\d"
-                ref = rf"{korean}\s*{re.escape(number)}(?![\dIVXLC]|{continuation})"
+                is_range = plural or _RANGE_START.match(source_refs, match.end())
+                continuation = r"\.\d" if is_range else r"[.-]\d"
+                literal = re.escape(number).replace(r"\-", r"(?:-|\s*~\s*)")
+                ref = rf"{korean}\s*{literal}(?![\dIVXLC]|{continuation})"
                 if not re.search(ref, translated_refs):
                     missing[number] = None
             found.extend(
