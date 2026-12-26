@@ -445,6 +445,34 @@ def test_extracts_consecutive_table_grids_and_keeps_the_cover_title(
     assert "This is not the title" not in _text(bibliography_box)
 
 
+@pytest.mark.parametrize("with_prose", [False, True])
+def test_continuation_page_marker_tracks_visible_content(
+    inputs: tuple[Path, Path, Path], *, with_prose: bool
+) -> None:
+    pdf, source, korean = inputs
+    _pdf(pdf, second_page="Table 1 (continued).")
+    for path, caption, prose in (
+        (source, "Table 1 (continued).", "The study continued."),
+        (korean, "표 1 (계속).", "연구가 이어졌다."),
+    ):
+        text = path.read_text(encoding="utf-8") + f"p.453\n{caption}\n"
+        path.write_text(text + (prose if with_prose else ""), encoding="utf-8")
+    original = source.read_bytes(), korean.read_bytes()
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+
+    assert (source.read_bytes(), korean.read_bytes()) == original
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "[p.452]" in texts
+    assert "참고문헌" in texts
+    assert "표 1 (계속)." not in texts
+    if with_prose:
+        assert texts[texts.index("[p.453]") + 1] == "연구가 이어졌다."
+    else:
+        assert "[p.453]" not in texts
+
+
 def test_cli_returns_a_readable_error_for_malformed_pdfs(
     inputs: tuple[Path, Path, Path], capsys: pytest.CaptureFixture[str]
 ) -> None:
