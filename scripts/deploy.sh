@@ -25,6 +25,25 @@ legacy_running_id() {
   docker ps -q --filter 'name=^/thesis-bot$' --filter status=running
 }
 
+legacy_jobs() {
+  # Before /jobs, the bot ran as PID 1 and spawned Claude and the verifier
+  # directly. Inspect parent IDs only, never command lines or environments.
+  docker exec "$1" sh -c '
+    if [ -e /jobs ]; then exec ls -A /jobs; fi
+    [ -r /proc/1/status ] || exit 1
+    for status in /proc/[0-9]*/status; do
+      while read -r key value; do
+        case "$key" in
+          State:) case "$value" in Z*) break ;; esac ;;
+          PPid:)
+            if [ "$value" = 1 ]; then echo busy; exit 0; fi
+            break ;;
+        esac
+      done < "$status" || exit 1
+    done
+  '
+}
+
 job_running() {
   # The bot gives each running job /jobs/<id> and removes it when the job ends;
   # queued jobs start right after, so an empty /jobs means an idle bot.
@@ -32,8 +51,7 @@ job_running() {
   local legacy jobs
   legacy=$(legacy_running_id) || exit 1
   if [ -n "$legacy" ]; then
-    # The earliest images predate isolated jobs and have no /jobs.
-    if jobs=$(docker exec "$legacy" sh -c '[ ! -e /jobs ] || ls -A /jobs'); then
+    if jobs=$(legacy_jobs "$legacy"); then
       if [ -n "$jobs" ]; then return 0; fi
     else
       legacy=$(legacy_running_id) || exit 1

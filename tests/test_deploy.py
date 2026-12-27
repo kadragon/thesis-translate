@@ -48,11 +48,24 @@ case "$*" in
     [ -f "$state/legacy_probe_error" ] && exit 1
     shift 2
     cd "$state" || exit 1
-    [ -f no_jobs_dir ] || mkdir -p jobs
-    if [ -f busy ]; then touch jobs/job-id; else rm -f jobs/job-id; fi
+    if [ -f no_jobs_dir ]; then
+      jobs_dir=missing
+      echo 'PPid: 0' > proc/1/status
+      if [ -f busy ]; then
+        echo 'State: S (sleeping)' > proc/42/status
+      else
+        echo 'State: Z (zombie)' > proc/42/status
+      fi
+      echo 'PPid: 1' >> proc/42/status
+    else
+      jobs_dir=jobs
+      if [ -f busy ]; then touch jobs/job-id; else rm -f jobs/job-id; fi
+    fi
     # Run the actual probe against this fake container's filesystem.
+    proc=/proc
+    set -- "${@//$proc/proc}"
     path=/jobs
-    exec "${@//$path/jobs}" ;;
+    exec "${@//$path/$jobs_dir}" ;;
   "ps -aq --filter name=^/thesis-bot$")
     [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
   "rm -f thesis-bot"|"rm -f legacy-id")
@@ -141,7 +154,9 @@ def server(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     bin_dir = tmp_path / "bin"
     state = tmp_path / "state"
     bin_dir.mkdir()
-    state.mkdir()
+    (state / "jobs").mkdir(parents=True)
+    (state / "proc/1").mkdir(parents=True)
+    (state / "proc/42").mkdir()
     tools = {"docker": FAKE_DOCKER, "gh": FAKE_GH}
     if not HAS_FLOCK:
         tools["flock"] = "#!/bin/sh\nexit 0\n"
@@ -330,6 +345,21 @@ def test_legacy_crash_still_checks_compose(server, busy):
 
     assert _deploy(checkout, env).returncode == 0
     assert _calls(state) == ([] if busy else ["build", "up"])
+
+
+@pytest.mark.parametrize("marker", ["busy", "busy_after_build"])
+def test_legacy_image_without_job_isolation_protects_active_work(server, marker):
+    checkout, state, env = server
+    for flag in ("legacy", "no_jobs_dir", marker):
+        (state / flag).touch()
+    env["DEPLOY_WAIT_SECONDS"] = "0"
+
+    result = _deploy(checkout, env)
+
+    assert result.returncode == (0 if marker == "busy" else 1)
+    assert _calls(state) == ([] if marker == "busy" else ["build"])
+    assert not (state / "removed").exists()
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
 
 
 def test_legacy_image_without_job_isolation_can_be_replaced(server):
