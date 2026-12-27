@@ -443,6 +443,18 @@ def test_find_term_shadows_rejects_malformed_entries(tmp_path):
         find_term_shadows([bad])
 
 
+@pytest.mark.parametrize(
+    "entry",
+    ['{"term": "", "translation": "번역어"}', '{"term": "model", "translation": "  "}'],
+)
+def test_load_terms_rejects_blank_fields(tmp_path, entry):
+    glossary = tmp_path / "terms.json"
+    glossary.write_text(f"[{entry}]", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"terms\.json"):
+        load_terms([glossary])
+
+
 def test_load_terms_rejects_malformed_entries(tmp_path):
     bad = tmp_path / "terms.json"
     bad.write_text('[{"term": "a"}]', encoding="utf-8")

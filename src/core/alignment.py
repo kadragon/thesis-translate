@@ -327,10 +327,15 @@ def check_term_entries(data: object, path: Path) -> list[dict[str, Any]]:
     if not isinstance(data, list) or not all(
         isinstance(entry, dict)
         and isinstance(entry.get("term"), str)
+        and entry["term"].strip()
         and isinstance(entry.get("translation"), str)
+        and entry["translation"].strip()
         for entry in data
     ):
-        msg = f'{path}: expected [{{"term": ..., "translation": ...}}]'
+        msg = (
+            f'{path}: expected [{{"term": ..., "translation": ...}}] '
+            "(non-blank strings)"
+        )
         raise ValueError(msg)
     return data
 
