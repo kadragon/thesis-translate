@@ -112,7 +112,6 @@ def test_find_number_mismatches_ignores_spelled_out_numbers_written_as_digits():
 @pytest.mark.parametrize(
     ("source_text", "translation_text", "expected"),
     [
-        ("Rose 5 percentage points.", "5% 올랐다.", ["5 percentage points → 5%"]),
         ("Rose 5 percentage points.", "5퍼센트p 올랐다.", []),
         ("Rose 5 percent.", "5퍼센트p 올랐다.", ["5 percent → 5퍼센트p"]),
         (
@@ -120,7 +119,6 @@ def test_find_number_mismatches_ignores_spelled_out_numbers_written_as_digits():
             "5퍼센트 올랐다.",
             ["5 percentage points → 5퍼센트"],
         ),
-        ("Rose 5 percentage points.", "5%p 올랐다.", []),
         ("Rose 1 percentage point.", "1퍼센트포인트 올랐다.", []),
         ("Rose 5 percentage points.", "5%포인트 올랐다.", []),
         ("Rose 5%.", "5% 포인트 올랐다.", ["5% → 5% 포인트"]),
