@@ -334,6 +334,20 @@ def test_find_term_violations_ignores_terms_inside_parenthetical_citations():
     ]
 
 
+@pytest.mark.parametrize(
+    ("term", "text"),
+    [
+        ("-based", "school-based study"),
+        ("pre-", "pre-service"),
+        ("model ", "a model used"),
+    ],
+)
+def test_find_term_violations_keeps_affixes_and_padded_terms(term, text):
+    terms = [{"term": term, "translation": "지정어"}]
+
+    assert find_term_violations(["p.1", text], ["p.1", "누락"], terms)
+
+
 def test_find_term_violations_matches_punctuation_at_term_edges():
     terms = [
         {"term": "C++", "translation": "시플러스플러스"},

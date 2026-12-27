@@ -397,17 +397,15 @@ def find_term_violations(
 
     Assumes the two block lists are already aligned.
     """
-    patterns = [
-        (
-            re.compile(
-                rf"(?<!\w){re.escape(entry['term'])}(?:s|es)?(?!\w)",
-                # All-caps acronyms (IT, US) would otherwise match common words.
-                0 if entry["term"].isupper() else re.IGNORECASE,
-            ),
-            entry,
-        )
-        for entry in terms
-    ]
+    patterns = []
+    for entry in terms:
+        term = entry["term"].strip()
+        # A leading or trailing hyphen marks the attached side of an affix.
+        left = "" if term.startswith("-") else r"(?<!\w)"
+        right = "" if term.endswith("-") else r"(?:s|es)?(?!\w)"
+        # All-caps acronyms (IT, US) would otherwise match common words.
+        flags = 0 if term.isupper() else re.IGNORECASE
+        patterns.append((re.compile(left + re.escape(term) + right, flags), entry))
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
         found.extend(
