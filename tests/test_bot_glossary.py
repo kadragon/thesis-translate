@@ -373,3 +373,12 @@ def test_update_can_repair_a_blank_translation(gpath):
     _reply("/update model → 모델", Glossary(gpath))
 
     assert _read(gpath) == [{"term": "model", "translation": "모델"}]
+
+
+def test_update_repairs_padded_legacy_term_without_rewriting_metadata(gpath):
+    entry = {"term": " model ", "translation": "", "note": "legacy"}
+    _write(gpath, [entry])
+
+    _reply("/update Model → 모형", Glossary(gpath))
+
+    assert _read(gpath) == [{**entry, "translation": "모형"}]

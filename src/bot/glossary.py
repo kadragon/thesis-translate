@@ -136,8 +136,8 @@ class Glossary:
 
     @staticmethod
     def _find(entries: list[Entry], term: str) -> Entry | None:
-        key = term.casefold()
-        return next((e for e in entries if e["term"].casefold() == key), None)
+        key = term.strip().casefold()
+        return next((e for e in entries if e["term"].strip().casefold() == key), None)
 
     def add(self, pairs: list[Pair]) -> tuple[list[Pair], list[Pair]]:
         """Append new terms; return ``(added, skipped)`` with existing values."""
