@@ -11,6 +11,17 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "deploy.sh"
 
+
+def _supports_flock() -> bool:
+    if not shutil.which("flock"):
+        return False
+    version = subprocess.run(["flock", "--version"], capture_output=True, check=False)
+    return b"util-linux" in version.stdout
+
+
+HAS_FLOCK = _supports_flock()
+requires_flock = pytest.mark.skipif(not HAS_FLOCK, reason="requires util-linux flock")
+
 FAKE_DOCKER = """#!/usr/bin/env bash
 state="$FAKE_STATE"
 if [[ "$2" = ps || "$2" = exec ]]; then
@@ -131,7 +142,10 @@ def server(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     state = tmp_path / "state"
     bin_dir.mkdir()
     state.mkdir()
-    for name, body in (("docker", FAKE_DOCKER), ("gh", FAKE_GH)):
+    tools = {"docker": FAKE_DOCKER, "gh": FAKE_GH}
+    if not HAS_FLOCK:
+        tools["flock"] = "#!/bin/sh\nexit 0\n"
+    for name, body in tools.items():
         tool = bin_dir / name
         tool.write_text(body, encoding="utf-8")
         tool.chmod(0o755)
@@ -154,6 +168,7 @@ def _calls(state: Path) -> list[str]:
     return calls.read_text(encoding="utf-8").split() if calls.exists() else []
 
 
+@requires_flock
 def test_hook_child_does_not_hold_deployment_lock(server):
     checkout, state, env = server
     hook = checkout / ".git/hooks/post-merge"
@@ -169,6 +184,7 @@ def test_hook_child_does_not_hold_deployment_lock(server):
     assert _calls(state) == ["build", "up", "build", "up"]
 
 
+@requires_flock
 def test_timer_during_manual_build_does_not_start_a_second_swap(server):
     checkout, state, env = server
     (state / "overlap").touch()
