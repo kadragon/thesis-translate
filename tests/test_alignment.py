@@ -102,6 +102,15 @@ def test_find_number_mismatches_reports_missing_and_extra_numbers():
     ]
 
 
+def test_missing_second_occurrence_of_a_number_is_reported():
+    source = ["p.3", "12 trials, 12 controls."]
+    translation = ["p.3", "실험 12건과 대조군."]
+
+    assert find_number_mismatches(source, translation) == [
+        "p.3 #1: missing [12], extra []: 12 trials, 12 controls."
+    ]
+
+
 def test_find_number_mismatches_ignores_spelled_out_numbers_written_as_digits():
     source = ["p.1", "Twenty tasks with ten classes each."]
     translation = ["p.1", "클래스 10개로 된 과제 20개."]

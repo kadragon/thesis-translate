@@ -247,9 +247,12 @@ def test_child_env_is_an_allowlist_without_bot_or_other_secrets(tmp_path):
     }
 
 
-def test_claude_error_result_is_reported(tmp_path):
-    payload = {"type": "result", "is_error": True, "result": "스캔본입니다."}
-    run = FakeRun(subprocess.CompletedProcess([], 1, stdout=json.dumps(payload)))
+@pytest.mark.parametrize(("code", "is_error"), [(1, True), (0, True), (1, False)])
+def test_claude_error_result_is_reported(tmp_path, code, is_error):
+    _write_outputs(tmp_path)
+    payload = {"type": "result", "is_error": is_error, "result": "스캔본입니다."}
+    result = subprocess.CompletedProcess([], code, stdout=json.dumps(payload))
+    run = FakeRun(result, _verify(0), _hwpx())
     runner, notifier = _runner(tmp_path, run)
 
     runner(JOB)
@@ -407,6 +410,17 @@ def test_failed_verify_sends_no_document(tmp_path):
     last = notifier.messages[-1][1]
     assert "검증" in last
     assert "p.3: 문단 수 4 != 5" in last
+
+
+def test_interrupted_verify_does_not_release_the_translation(tmp_path):
+    _write_outputs(tmp_path)
+    run = FakeRun(_claude_ok(), _verify(-signal.SIGKILL), _hwpx())
+    runner, notifier = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    assert notifier.documents == []
+    assert "검증" in notifier.messages[-1][1]
 
 
 def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):

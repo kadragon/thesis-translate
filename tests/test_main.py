@@ -183,6 +183,20 @@ def test_verify_fails_for_misaligned_files(tmp_path):
     assert main(["verify", str(src), str(dst)]) == 1
 
 
+@pytest.mark.parametrize(
+    "translation",
+    ["p.2\n가.\np.1\n나.", "p.1\n가.\n나.\np.2"],
+    ids=["reordered-pages", "paragraph-on-wrong-page"],
+)
+def test_verify_rejects_misalignment_with_matching_totals(tmp_path, translation):
+    src = tmp_path / "paper_en.txt"
+    dst = tmp_path / "paper_ko.txt"
+    src.write_text("p.1\nA.\np.2\nB.", encoding="utf-8")
+    dst.write_text(translation, encoding="utf-8")
+
+    assert main(["verify", str(src), str(dst)]) == 1
+
+
 def test_verify_warns_but_passes_on_untranslated_paragraph(tmp_path, caplog):
     src = tmp_path / "src.txt"
     dst = tmp_path / "dst.txt"
