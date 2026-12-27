@@ -214,15 +214,18 @@ def chunk_messages(lines: list[str]) -> list[str]:
     """Join lines into messages of at most ``MAX_MESSAGE_CHARS`` each."""
     chunks: list[str] = []
     current: str | None = None
-    for raw in lines:
-        line = raw[:MAX_MESSAGE_CHARS]
-        if current is None:
-            current = line
-        elif len(current) + 1 + len(line) > MAX_MESSAGE_CHARS:
+    for line in lines:
+        if current is not None:
+            if len(current) + 1 + len(line) <= MAX_MESSAGE_CHARS:
+                current = f"{current}\n{line}"
+                continue
             chunks.append(current)
-            current = line
-        else:
-            current = f"{current}\n{line}"
+        # Keep ordinary lines together. Split a single oversized entry only.
+        start = 0
+        while len(line) - start > MAX_MESSAGE_CHARS:
+            chunks.append(line[start : start + MAX_MESSAGE_CHARS])
+            start += MAX_MESSAGE_CHARS
+        current = line[start:]
     if current is not None:
         chunks.append(current)
     return [c for c in chunks if c.strip()]

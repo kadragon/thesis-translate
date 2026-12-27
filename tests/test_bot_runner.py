@@ -1159,3 +1159,16 @@ def test_failed_hwpx_copy_leaves_only_complete_outputs(tmp_path, monkeypatch):
     ]
     assert "No space left" in notifier.messages[-1][1]
     assert not (out / "Lacy 2022_ko.hwpx").exists()
+
+
+def test_single_long_suggestion_keeps_its_translation_and_following_term(tmp_path):
+    _write_outputs(tmp_path)
+    line = "method → ".ljust(4096, "가") + " 끝"
+    run = FakeRun(_claude_ok(f"{line}\nnext → 다음"), _verify(0), _hwpx())
+    runner, notifier = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    messages = [text for _, text in notifier.messages]
+    assert all(len(text) <= 4096 for text in messages)  # noqa: PLR2004
+    assert "".join(messages[1:]) == f"{line}\nnext → 다음"
