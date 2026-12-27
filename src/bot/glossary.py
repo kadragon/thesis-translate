@@ -135,9 +135,9 @@ class Glossary:
             raise GlossaryWriteError(restored=restored) from exc
 
     @staticmethod
-    def _find(entries: list[Entry], term: str) -> Entry | None:
+    def _matches(entries: list[Entry], term: str) -> list[Entry]:
         key = term.strip().casefold()
-        return next((e for e in entries if e["term"].strip().casefold() == key), None)
+        return [e for e in entries if e["term"].strip().casefold() == key]
 
     def add(self, pairs: list[Pair]) -> tuple[list[Pair], list[Pair]]:
         """Append new terms; return ``(added, skipped)`` with existing values."""
@@ -149,8 +149,8 @@ class Glossary:
         added: list[Pair] = []
         skipped: list[Pair] = []
         for term, translation in pairs:
-            existing = self._find(entries, term)
-            if existing:
+            if matches := self._matches(entries, term):
+                existing = matches[0]
                 skipped.append((existing["term"], existing["translation"]))
                 continue
             entries.append({"term": term, "translation": translation})
@@ -171,10 +171,14 @@ class Glossary:
         changed: list[tuple[str, str, str]] = []
         missing: list[str] = []
         for term, translation in pairs:
-            entry = self._find(entries, term)
-            if entry is None:
+            # Every blank blocks verification, even in a shadowed entry.
+            matches = self._matches(entries, term)
+            if not matches:
                 missing.append(term)
                 continue
+            entry = next(
+                (e for e in matches if not e["translation"].strip()), matches[0]
+            )
             changed.append((entry["term"], entry["translation"], translation))
             entry["translation"] = translation
         if changed:
@@ -191,10 +195,11 @@ class Glossary:
         removed: list[Pair] = []
         missing: list[str] = []
         for term in terms:
-            match = self._find(entries, term)
-            if match is None:
+            matches = self._matches(entries, term)
+            if not matches:
                 missing.append(term)
                 continue
+            match = matches[0]
             entries.remove(match)
             removed.append((match["term"], match["translation"]))
         if removed:

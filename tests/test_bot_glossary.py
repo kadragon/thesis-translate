@@ -394,3 +394,12 @@ def test_long_update_reply_keeps_the_full_new_translation(gpath):
     assert replies is not None
     assert all(len(message) <= MAX_MESSAGE_CHARS for message in replies)
     assert "".join(replies).endswith(f"model: {old} → {new}")
+
+
+def test_update_can_still_repair_an_exact_key_after_a_padded_entry(gpath):
+    first = {"term": " model ", "translation": "모형"}
+    _write(gpath, [first, {"term": "model", "translation": ""}])
+
+    _reply("/update model → 모델", Glossary(gpath))
+
+    assert _read(gpath) == [first, {"term": "model", "translation": "모델"}]
