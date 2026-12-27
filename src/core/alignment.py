@@ -385,24 +385,9 @@ def find_term_shadows(paths: list[Path]) -> list[TermShadow]:
     return shadows
 
 
-# The year can end a citation or precede a locator, range or another source.
-_CITATION = re.compile(
-    r"\((?P<credit>[^()]*?)\b(?:19|20)\d{2}[a-z]?\b"
-    r"(?=\s*(?:[,;:)/\u2013-]|pp?\.))[^()]*\)"
-)
-_DATE_PREPOSITION = r"(?i:in|on|since|during|from|until|before|after|by)"
-_DATED_PROSE = re.compile(
-    rf"^{_DATE_PREPOSITION}\b|\b{_DATE_PREPOSITION}$"
-    rf"|\s(?!cited\b)[a-z]+ed\s+{_DATE_PREPOSITION}\b"
-)
-
-
-def _omit_citation(match: re.Match[str]) -> str:
-    credit = match["credit"].strip()
-    # "surveyed in South Korea" is prose, "Council in Education" is a name.
-    if credit.islower() or _DATED_PROSE.search(credit):
-        return match[0]
-    return " "
+# A parenthetical citation such as "(UNESCO Institute for Lifelong Learning, 2022)"
+# names an author or body, which stays in its original language.
+_CITATION = re.compile(r"\([^()]*\b(?:19|20)\d{2}[a-z]?\b[^()]*\)")
 
 
 def find_term_violations(
@@ -425,12 +410,12 @@ def find_term_violations(
         patterns.append((re.compile(left + re.escape(term) + right, flags), entry))
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
-        prose = _CITATION.sub(_omit_citation, src)
         found.extend(
             f"{label} #{index}: {entry['term']} → {entry['translation']} 없음: "
             f"{src[:60]}"
             for pattern, entry in patterns
-            if pattern.search(prose) and entry["translation"] not in dst
+            if pattern.search(_CITATION.sub(" ", src))
+            and entry["translation"] not in dst
         )
     return found
 
