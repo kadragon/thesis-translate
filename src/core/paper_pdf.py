@@ -50,15 +50,18 @@ _WORD_GAP = 0.13  # of the text size; some PDFs have no space characters
 
 # A compact en dash joins number components. A spaced dash introduces the title.
 _NUMBER_PART = r"[.\u2013-]\d+"
+# In "Table 1\u20132019 survey results", the year starts the title.
+_TABLE_NUMBER_PART = rf"(?!\u2013[12]\d{{3}}(?:년|\s+\S)){_NUMBER_PART}"
 # Keep the whole number: "Table 1.2 shows ..." cannot backtrack to "Table 1.".
+_TABLE_PREFIX = r"^(?:table|tabla|tabela|표)\s+"
 TABLE_CAPTION = re.compile(
-    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_NUMBER_PART})*+|(?-i:[IVXLC]+))"
+    rf"{_TABLE_PREFIX}(\d+(?:{_TABLE_NUMBER_PART})*+|(?-i:[IVXLC]+))"
     r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
 _SPACED_CAPTION = re.compile(
-    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_NUMBER_PART})+)\s+(.+)$", re.IGNORECASE
+    rf"{_TABLE_PREFIX}(\d+(?:{_NUMBER_PART})+)\s+(.+)$", re.IGNORECASE
 )
 # A mark after the caption, or in place of it: "Table 1. Results (continued)". The
 # words also end plain titles, so a mark needs brackets or a separator before it,
@@ -204,6 +207,17 @@ def table_caption(text: str) -> re.Match[str] | None:
     return TABLE_CAPTION.fullmatch(text) or _SPACED_CAPTION.fullmatch(text)
 
 
+def translated_table_title(text: str, number: str) -> str:
+    """Use the source number to disambiguate a dash before a numeric title."""
+    label = re.escape(number.replace("\u2013", "-"))
+    if match := re.match(
+        rf"{_TABLE_PREFIX}{label}-\s*", text.replace("\u2013", "-"), re.IGNORECASE
+    ):
+        return text[match.end() :]
+    caption = table_caption(text)
+    return (caption[2] or "") if caption else text
+
+
 def aligned_table_caption(
     source: str, translation: str, paper: PaperPDF
 ) -> re.Match[str] | None:
@@ -221,7 +235,11 @@ def aligned_table_caption(
     if _JOINT_REFERENCE.match(match[2]):
         return None
     translated = table_caption(translation)
-    return match if translated and translated[1] == match[1] else None
+    if translated and translated[1].replace("\u2013", "-") == match[1].replace(
+        "\u2013", "-"
+    ):
+        return match
+    return None
 
 
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:

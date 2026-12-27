@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, replace
 from itertools import chain
 from math import ceil
@@ -23,6 +24,7 @@ from src.core.paper_pdf import (
     is_reference_heading,
     table_caption,
     text_key,
+    translated_table_title,
 )
 
 if TYPE_CHECKING:
@@ -56,8 +58,8 @@ _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 def _source_term(forms: dict[str, str], source: str) -> str:
     folded = source.casefold()
     for form, term in forms.items():
-        # Match acronyms and their plurals as in verify: US vs us, ITs vs its.
-        sensitive = term.isupper()
+        # Keep US/us and ITs/its distinct, but allow names such as Covid-19.
+        sensitive = term.isupper() and not any(char.isdigit() for char in term)
         word = form if sensitive else form.casefold()
         if re.search(
             rf"(?<!\w){re.escape(word)}(?!\w)", source if sensitive else folded
@@ -624,8 +626,7 @@ def _table_at(
     if original is None:
         msg = f"표 {number}의 셀 경계를 읽지 못했습니다. --tables로 셀을 지정하세요."
         raise ValueError(msg)
-    translated_caption = table_caption(text)
-    title = (translated_caption[2] or "") if translated_caption else text
+    title = translated_table_title(text, number)
     return _table_with_translation(original, extra or original, title), original
 
 
@@ -656,59 +657,78 @@ def _reference_blocks(
         yield entry, entry, "reference"
 
 
-# Without PDF entries, look for an author and initials or an author-year
-# reference. A list number or a narrative citation alone can start ordinary prose.
-_BIBLIOGRAPHY_ENTRY = re.compile(
-    r"^(?:(?:\[\d+\]|\d+\.)\s+[A-Z]\.\s+\S|[^,]{1,80},\s+[A-Z]\.|"
-    r"[^.]{1,150}\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
+_SOURCES_HEADING = re.compile(
+    r"(?:(?:primary|secondary|key|other)\s+)?sources[.:]?", re.IGNORECASE
+)
+_AUTHOR_YEAR = re.compile(
+    r"^[^\W\d_][\w.,'\u2019& -]{0,149}\s+\((?:\d{4}[a-z]?|n\.d\.)\)\."
+)
+_NUMBERED_ENTRY = re.compile(
+    r"^(?:\[\d+\]|\d+\.)\s+(?:\S+,\s+[A-Z]\.|\S+\s+[A-Z]{1,3}[,.].*\b\d{4};\s*\d+[:(])"
 )
 
 
-def _bibliography_section(
-    blocks: list[tuple[str, str]], start: int, level: int, entries: set[str]
-) -> bool:
-    """Look past nested headings and introductory notes within this section."""
-    seen_text = False
-    for i in range(start + 1, len(blocks)):
-        source = blocks[i][0]
+def _fallback_entry(source: str, heading: str) -> bool:
+    # Only the current heading can authorize replacing a translation.
+    if not is_reference_heading(heading) and not _SOURCES_HEADING.fullmatch(
+        _NUMBERED_MARKUP.sub("", heading)
+    ):
+        return False
+    return bool(_AUTHOR_YEAR.match(source) or _NUMBERED_ENTRY.match(source))
+
+
+def _pdf_entry_end(
+    blocks: list[tuple[str, str]], start: int, entries: list[str]
+) -> int:
+    """Return the exclusive end of a complete PDF entry, or start on a partial match."""
+    key = ""
+    for index in range(start, len(blocks)):
+        source = blocks[index][0]
         if PAGE_MARKER.fullmatch(source):
             continue
-        if follows_references(source):
+        if _NUMBERED_MARKUP.match(source) or follows_references(source):
             break
-        if heading := _NUMBERED_MARKUP.match(source):
-            if seen_text and len(heading[1]) <= level:
-                break
-            continue
-        seen_text = True
-        if entries:
-            if text_key(source) in entries:
-                return True
-        elif _BIBLIOGRAPHY_ENTRY.match(source):
-            return True
-    return False
+        part = text_key(source)
+        if not part:
+            break
+        key += part
+        # The first sorted entry at or after the key must share its prefix.
+        pos = bisect_left(entries, key)
+        if pos == len(entries) or not entries[pos].startswith(key):
+            break
+        if entries[pos] == key:
+            return index + 1
+    return start
 
 
 def _place_references(
     blocks: list[tuple[str, str]], references: list[str]
 ) -> Iterator[tuple[str, str, str]]:
     start = _reference_start(blocks)
-    entries = {text_key(entry) for entry in references} if start is not None else set()
-    in_references = False
+    entries = sorted(map(text_key, references)) if start is not None else []
+    matched_until = 0
+    heading = ""
     for index, (source, text) in enumerate(blocks):
         if index == start:
-            in_references = True
+            heading = source
             yield from _reference_blocks("References", references)
             continue
         if follows_references(source):
-            in_references = False
-        elif in_references and (heading := _NUMBERED_MARKUP.match(source)):
-            in_references = _bibliography_section(
-                blocks, index, len(heading[1]), entries
-            )
-        if not in_references or PAGE_MARKER.fullmatch(source):
-            yield source, text, ""
-        elif not references:
-            yield source, source, "reference"
+            heading = ""
+        if heading and _NUMBERED_MARKUP.match(source):
+            heading = source
+        elif heading and not PAGE_MARKER.fullmatch(source):
+            if entries:
+                if is_reference_heading(heading):
+                    continue
+                if index >= matched_until:
+                    matched_until = _pdf_entry_end(blocks, index, entries)
+                if index < matched_until:
+                    continue
+            elif _fallback_entry(source, heading):
+                yield source, source, "reference"
+                continue
+        yield source, text, ""
     if start is None and references:
         # An appended bibliography has no source page of its own.
         yield from _reference_blocks("", references)
