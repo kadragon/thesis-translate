@@ -28,7 +28,8 @@ job_running() {
   local legacy jobs
   legacy=$(docker ps -q --filter 'name=^/thesis-bot$' --filter status=running) || exit 1
   if [ -n "$legacy" ]; then
-    jobs=$(docker exec "$legacy" ls -A /jobs) || exit 1
+    # The earliest images predate isolated jobs and have no /jobs.
+    jobs=$(docker exec "$legacy" sh -c '[ ! -e /jobs ] || ls -A /jobs') || exit 1
     if [ -n "$jobs" ]; then return 0; fi
   fi
 

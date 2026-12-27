@@ -29,9 +29,15 @@ case "$*" in
     [ -f "$state/busy" ] && echo job-id; exit 0 ;;
   "ps -q --filter name=^/thesis-bot$ --filter status=running")
     [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
-  "exec legacy-id ls -A /jobs")
+  "exec legacy-id "*)
     [ -f "$state/legacy_probe_error" ] && exit 1
-    [ -f "$state/busy" ] && echo job-id; exit 0 ;;
+    shift 2
+    cd "$state" || exit 1
+    [ -f no_jobs_dir ] || mkdir -p jobs
+    if [ -f busy ]; then touch jobs/job-id; else rm -f jobs/job-id; fi
+    # Run the actual probe against this fake container's filesystem.
+    path=/jobs
+    exec "${@//$path/jobs}" ;;
   "ps -aq --filter name=^/thesis-bot$")
     [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
   "rm -f thesis-bot"|"rm -f legacy-id")
@@ -274,6 +280,16 @@ def test_legacy_bot_must_be_idle_before_removal(server, condition):
     assert (result.returncode == 0) == (condition == "busy")
 
     (state / condition).unlink()
+    assert _deploy(checkout, env).returncode == 0
+    assert (state / "removed").exists()
+    assert _calls(state) == ["build", "up"]
+
+
+def test_legacy_image_without_job_isolation_can_be_replaced(server):
+    checkout, state, env = server
+    (state / "legacy").touch()
+    (state / "no_jobs_dir").touch()
+
     assert _deploy(checkout, env).returncode == 0
     assert (state / "removed").exists()
     assert _calls(state) == ["build", "up"]
