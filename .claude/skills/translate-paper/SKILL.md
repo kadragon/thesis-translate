@@ -5,7 +5,7 @@ description: Translate an English academic paper PDF into Korean in this repo �
 
 # Translate a paper (Claude translates directly)
 
-Files live in the repo root and are named after the PDF (`<stem>` = PDF file name
+Write files in the current working directory, named after the PDF (`<stem>` = PDF file name
 without `.pdf`):
 
 - `<stem>_en.txt` — cleaned source blocks (step 1–2)
@@ -36,7 +36,7 @@ uv run thesis-translate extract "<paper.pdf>" --start-page 174 [--first-pdf-page
 It refuses to overwrite an existing `<stem>_en.txt` (it may hold hand cleanup).
 Pass `--force` only when re-extracting from scratch is intended.
 
-If it stops with `텍스트가 없는 쪽이 …`, the PDF is a scan without a text layer.
+If `텍스트가 없는 쪽이 …` appears, no pages were read or more than half lack text.
 Stop and tell the user; OCR is out of scope for this workflow.
 
 ## 2. Clean `<stem>_en.txt`
@@ -76,15 +76,17 @@ Before translating any paper, short or long, read the cleaned source once and
 write the paper's key domain terms with one Korean rendering each, in the
 glossary format `[{"term": "...", "translation": "..."}]`:
 
-- Start from `glossary.json` (repo root); never contradict its entries.
+- Start from the shared glossary (`THESIS_TRANSLATE_GLOSSARY` or repo-root
+  `glossary.json` by default); never contradict its entries.
 - Add 5–30 terms that recur or carry the argument (methods, metrics, constructs).
   Prefer settled Korean renderings; use the English form in the table only for
   names that stay in English (model, dataset, method names).
 - The `translation` must appear verbatim in every block whose source uses the
-  term — `verify` checks this — so pick the stem Korean particles attach to
+  term outside a parenthetical citation. `verify` warns on mismatches, so pick
+  the stem Korean particles attach to
   (`언러닝`, not `언러닝은`).
 
-If `glossary.json` does not exist, the term table alone is used; say so in the
+If the shared glossary does not exist, the term table alone is used; say so in the
 report.
 
 When the body is not in English (e.g. a Spanish chapter with an English abstract),
@@ -139,16 +141,18 @@ For long papers, write a few pages at a time (append) with the same structure.
 uv run thesis-translate verify "<stem>_en.txt" "<stem>_ko.txt"
 ```
 
-It reads `glossary.json` and `<stem>_terms.json` automatically (`--glossary`
-overrides both; repeatable).
+It reads `THESIS_TRANSLATE_GLOSSARY` (default: repo-root `glossary.json`) and
+`<stem>_terms.json` beside the source. Repeatable `--glossary` replaces both.
 
-- Exit 1 lists pages whose markers or paragraph counts differ — fix and re-run.
+- Exit 1 for mismatched markers or paragraph counts, a translation without
+  paragraphs, or a file error — fix and re-run.
 - `한글 없음`: paragraphs without Hangul. Names, affiliations, and equations are
   fine; anything else is a missed translation — translate it.
-- `길이 이상(누락 의심)`: translation under 0.3× the source length — check for
-  dropped sentences.
+- `길이 이상(누락 의심)`: translation under 0.3× the source length for source
+  blocks of at least 150 characters — check for dropped sentences.
 - `숫자 불일치`: a source number is missing from the translation (`extra` shows
   what appeared instead) — a dropped citation, a typo, or a dropped clause. Fix it.
+- `백분율 단위 불일치`: check for a swap between % and percentage points on the same number.
 - `그림·표 참조`: `Figure N` / `Table N` without `그림 N` / `표 N` — fix it.
 - `용어 불일치`: a term-table term is in the source but its rendering is not in
   the translation. Fix it, unless the term is part of a proper name kept in

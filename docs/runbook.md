@@ -2,7 +2,7 @@
 
 ## Setup (local)
 
-- Python 3.12+, [uv](https://docs.astral.sh/uv/), poppler (`brew install poppler` → `pdftotext`)
+- Python 3.12+, [uv](https://docs.astral.sh/uv/), poppler (`brew install poppler` → `pdftotext`, `pdfinfo`)
 
 ```bash
 uv sync --all-extras
@@ -19,14 +19,15 @@ cp glossary.json.example glossary.json   # optional
 | `uv run ruff check . && uv run ruff format --check .` | Lint + format check (CI) |
 | `uv run mypy .` | Type check (CI) |
 
-CI (`.github/workflows/ci.yml`) runs the four checks above on every PR and push to `main`.
+CI (`.github/workflows/ci.yml`) runs Ruff lint and format checks, mypy and the full suite
+on every PR and push to `main`.
 
 ## CLI
 
 ```bash
 uv run thesis-translate extract paper.pdf --start-page 174 [--first-pdf-page 2] [--force]
 uv run thesis-translate verify paper_en.txt paper_ko.txt [--glossary g.json]
-uv run thesis-translate terms-check glossary.json paper_terms.json  # exit 1 on a shadowed translation
+uv run thesis-translate terms-check glossary.json paper_terms.json  # exit 1 on conflict, 0 for identical duplicates
 uv run thesis-translate terms-check --source paper_en.txt  # verify's term files; no args: glossary only
 uv run thesis-translate format paper_ko.txt
 uv run thesis-translate polish --commas paper_ko.txt   # drop the comma after 하며, / 하고, …
@@ -50,7 +51,8 @@ uv run thesis-translate-bot      # long polling; Ctrl+C to stop
 
 It exits 1 with a Korean message if the token or allowlist is missing. Accepted PDFs land in
 `inbox/<stem>.pdf`, wait in an in-memory queue, and run one at a time through `claude -p`
-from the directory the bot was started in (start it from the repo root).
+in `/jobs/<id>/work` when the bot runs as root or in the startup directory otherwise
+(start the bot from the repo root).
 
 ### Container (deployment)
 
@@ -63,9 +65,9 @@ docker compose logs -f thesis-bot   # job lines: exit code, cost, 거부된 도�
 ```
 
 `docker-compose.yml` mirrors a plain `docker run --env-file .env --restart unless-stopped`
-and deliberately sets no `init` (see below). Every redeploy recreates the container and
-discards anything a job wrote, since outputs live only in the container (they reach the
-user via Telegram; `docker compose cp thesis-bot:/app/outputs/<stem>/ .` first if needed).
+with a glossary bind mount and no `init` (see below). Recreating the container drops
+the inbox and outputs. Copy needed results first, replacing `<stem>` with the stored PDF stem.
+`docker compose cp "thesis-bot:/app/outputs/<stem>/" .`.
 
 Install util-linux `flock` on the deployment host. Both manual and timer runs lock the
 checkout directory through the revision write. If another run holds the lock, the
@@ -73,7 +75,8 @@ timer exits 0 and a manual run exits 75. Other lock errors stop either run befor
 the checkout changes.
 
 Deployment is pull-based: a user systemd timer on the bot's server
-(`deploy/thesis-deploy.timer`, every 5 min) runs `scripts/deploy.sh --auto`. No
+(`deploy/thesis-deploy.timer`) runs `scripts/deploy.sh --auto` 5 min after boot and
+5 min after each run finishes. No
 self-hosted runner: this repo is public, and a fork PR could point a workflow at one. An
 auto run deploys only when `origin/main` is not the running deployed revision (below), CI's push run for that
 commit (`gh run list`, needs `gh auth` on the server) concluded `success`, and no
@@ -81,8 +84,8 @@ translation job is running; otherwise it exits 0 and the next run tries again.
 Whether a commit is deployed is judged from `.git/thesis-deployed-revision`, written only
 after the new container runs: an auto run skips `origin/main` only when that file names
 it and the bot is running, so a failed build, wait timeout, or start retries the same
-commit on the next run (the first run after this file appeared redeploys once). A stopped
-or crash-looping bot is redeployed on every run; to keep it down, stop the timer first
+commit on the next run. A stopped bot is eligible for redeployment even at the recorded
+revision. To keep it down, stop the timer first
 (`systemctl --user stop thesis-deploy.timer`). Run
 `scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
 refuses to run off `main`, with local changes, or without `.env`. It fast-forwards `main`
@@ -120,12 +123,13 @@ What the image guarantees:
   workdir links read-only into `/app`; HOME is a copy of the root-owned template `/opt/claude-home/.claude` (settings and
   the `prod@kadragon` plugin for kr-style; the bot exits 1 at startup when it is missing);
   `claude` lives in root-owned `/opt/claude/bin`.
-- `/app`, `.venv`, `inbox/`, and `outputs/` are root-owned 0755. After a job, the bot kills
-  every process of its UID, deletes that UID's files in `/tmp`, `/var/tmp`, `/dev/shm`,
-  copies regular `<stem>_*` files (no symlinks) to root-owned `/app/outputs/<stem>/`, and
-  removes `/jobs/<id>` — this is what contains the `Bash(python…)` entries in the allowlist.
+- `/app`, `.venv`, `inbox/`, and `outputs/` are root-owned 0755. After Claude succeeds,
+  the bot sweeps the job UID and copies regular files in `OUTPUT_SUFFIXES` (no symlinks,
+  at most 100 MiB each) to `/app/outputs/<stem>/` for verification. It copies the finished
+  HWPX separately. Final cleanup removes the UID's files in `/tmp`, `/var/tmp`, `/dev/shm`
+  and removes `/jobs/<id>`.
 - `.env` is never in the image (`.dockerignore`); secrets arrive via `--env-file`, and the
-  runner passes only `CHILD_ENV_KEYS` to `claude`.
+  runner passes only `CHILD_ENV_KEYS` plus job-specific overrides to Claude.
 - The bot is PID 1 (`CMD` runs the venv entry point, no `uv run` parent) and calls
   `prctl(PR_SET_DUMPABLE, 0)` at startup, so no child can read `/proc/1/environ` (the
   token). `docker exec` shells inherit the container env, so do not judge this from an exec
@@ -170,21 +174,24 @@ while the next job runs.
 | `TELEGRAM_BOT_TOKEN` | bot | Bot API token from @BotFather |
 | `TELEGRAM_ALLOWED_CHAT_IDS` | bot | Comma-separated chat IDs the bot serves; everyone else is ignored |
 | `CLAUDE_CODE_OAUTH_TOKEN` | bot (server) | Headless Claude auth from `claude setup-token` |
+| `THESIS_TRANSLATE_GLOSSARY` | optional | Shared CLI glossary (default `glossary.json` at repo root). The bot sets the job snapshot path. |
+| `THESIS_TRANSLATE_PLAIN_LOG` | optional | `1` selects plain CLI logs. The bot sets it for verification and export. |
+| `DEPLOY_WAIT_SECONDS` | optional | Post-build wait budget for `deploy.sh` (default 18000 seconds) |
 
-Template: `.env.example`. Keep real values in `.env` (gitignored, excluded from the image)
+Bot template: `.env.example`. Keep real values in `.env` (gitignored, excluded from the image)
 or the host's secret store. Find a chat ID by sending
 the bot a message and reading `message.chat.id` from `getUpdates`.
 
 ## Common Failures
 
-**`텍스트가 없는 쪽이 …` from `extract`** — scanned PDF without a text layer. OCR is out of
-scope; tell the user.
+**`텍스트가 없는 쪽이 …` from `extract`** — no pages or more than half the extracted
+pages lack text before cleanup. Check `--first-pdf-page`; scans need external OCR.
 
 **`… 파일이 이미 있습니다` from `extract`** — `<stem>_en.txt` exists and may hold hand cleanup.
 Use `--force` only for a deliberate re-extract.
 
-**`PDF 추출 실패`** — `pdftotext` missing or the PDF is encrypted/broken; the message carries
-pdftotext's stderr.
+**`PDF 추출 실패`** — check the PDF path and Poppler installation. For a failed
+`pdftotext` run, check its stderr in the message when available.
 
 **Garbled Korean after a shell edit** — `sed`/`perl` with non-ASCII literals on macOS. Redo the
 edit in Python with explicit UTF-8.
@@ -193,7 +200,9 @@ edit in Python with explicit UTF-8.
 with N > 0: the tool allowlist (`ALLOWED_TOOLS` in `src/bot/runner.py`) blocked it. Add the
 narrowest matching entry plus a test.
 
-**Bot: file too large** — Bot API downloads cap at 20 MB, uploads at 50 MB.
+**Bot: file too large** — the bot rejects reported sizes over 20 MiB before download.
+Above 50 MiB or on upload failure, retrieve the selected file from the server path in
+the reply. TXT fallback applies to export failures only.
 
 **Bot: `업데이트 수신 실패(연속 N회)`** — `getUpdates` failed; the loop retries in 5 s and the
 offset is kept, so no update is lost. Connection resets, dropped connections, timeouts, and
