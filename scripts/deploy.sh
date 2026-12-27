@@ -46,6 +46,17 @@ main() {
   local auto=false
   [ "${1:-}" = --auto ] && auto=true
 
+  # Serialize manual and timer runs through the revision write.
+  exec 9<.
+  flock -n -E 75 9 || {
+    local status=$?
+    if [ "$status" -eq 75 ]; then
+      echo "다른 배포가 진행 중입니다." >&2
+      if $auto; then exit 0; fi
+    fi
+    exit "$status"
+  }
+
   # Never deploy over local changes or from another branch.
   test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
   test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }

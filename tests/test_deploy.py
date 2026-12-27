@@ -30,6 +30,11 @@ case "$*" in
   "rm -f thesis-bot") touch "$state/removed"; exit 0 ;;
   "compose build")
     echo build >> "$state/calls"
+    if [ -f "$state/overlap" ]; then
+      rm "$state/overlap"
+      # The timer fires while the manual build is still in progress.
+      bash scripts/deploy.sh --auto || exit 1
+    fi
     [ -f "$state/fail_build" ] && exit 1; exit 0 ;;
   "compose up -d --no-build")
     echo up >> "$state/calls"; touch "$state/running"; exit 0 ;;
@@ -127,6 +132,17 @@ def _deploy(checkout: Path, env: dict[str, str]) -> subprocess.CompletedProcess[
 def _calls(state: Path) -> list[str]:
     calls = state / "calls"
     return calls.read_text(encoding="utf-8").split() if calls.exists() else []
+
+
+def test_timer_during_manual_build_does_not_start_a_second_swap(server):
+    checkout, state, env = server
+    (state / "overlap").touch()
+
+    subprocess.run(
+        ["bash", checkout / "scripts/deploy.sh"], env=env, check=True, timeout=10
+    )
+
+    assert _calls(state) == ["build", "up"]
 
 
 def test_retries_same_commit_after_failed_build(server):
