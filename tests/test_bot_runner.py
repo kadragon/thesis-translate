@@ -370,6 +370,19 @@ def test_verified_translation_is_exported_and_sent_as_hwpx_then_report(
     assert notifier.messages[-1] == (OWNER, "용어집 추가 제안:\n- unlearning → 탈학습")
 
 
+def test_long_suggestions_arrive_in_order_without_clipping(tmp_path):
+    _write_outputs(tmp_path)
+    terms = [f"source expression {i} → 번역어 {i}" for i in range(200)]
+    run = FakeRun(_claude_ok("\n".join(terms)), _verify(0), _hwpx())
+    runner, notifier = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    messages = [text for _, text in notifier.messages]
+    assert all(len(text) <= 4096 for text in messages)  # noqa: PLR2004
+    assert "\n".join(messages).splitlines() == ["용어집 추가 제안:", *terms]
+
+
 def test_empty_final_message_sends_nothing_after_document(tmp_path):
     ko = _write_outputs(tmp_path)
     run = FakeRun(_claude_ok("용어집 추가 제안 없음."), _verify(0), _hwpx())

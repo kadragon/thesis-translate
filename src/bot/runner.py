@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
+from src.bot.glossary import MAX_MESSAGE_CHARS, chunk_messages
 from src.main import GLOSSARY_ENV, PLAIN_LOG_ENV
 
 if TYPE_CHECKING:
@@ -110,8 +111,6 @@ VERIFY_TIMEOUT_SECONDS = 5 * 60
 EXPORT_TIMEOUT_SECONDS = 5 * 60
 # Bot API sendDocument refuses files above 50 MB.
 MAX_UPLOAD_BYTES = 50 * 1024 * 1024
-# Telegram rejects messages over 4096 characters.
-MAX_MESSAGE_CHARS = 4000
 
 # Values that must never reach Telegram, even if a prompt-injected run prints them.
 SECRET_ENV_KEYS = ("CLAUDE_CODE_OAUTH_TOKEN", "TELEGRAM_BOT_TOKEN", "ANTHROPIC_API_KEY")
@@ -124,7 +123,7 @@ _REAP_INTERVAL_SECONDS = 0.05
 START = "{name} 차례가 되어 번역을 시작합니다."
 FAILED = "{name}을(를) 번역하지 못했습니다.\n\n{reason}"
 # Only `term → 번역어` lines from Claude's final message follow the document.
-SUGGESTIONS = "용어집 추가 제안:\n"
+SUGGESTIONS = "용어집 추가 제안:"
 HWPX_FALLBACK = "HWPX 변환에 실패해 TXT 번역본을 보냈습니다.\n\n"
 
 
@@ -616,6 +615,9 @@ class ClaudeRunner:
             return
         if isinstance(exported, str):
             self._send(job, HWPX_FALLBACK + exported)
-        suggestions = [line.strip() for line in report.splitlines() if "→" in line]
+        suggestions = [
+            line.strip() for line in self._redact(report).splitlines() if "→" in line
+        ]
         if suggestions:
-            self._send(job, SUGGESTIONS + "\n".join(suggestions))
+            for message in chunk_messages([SUGGESTIONS, *suggestions]):
+                self._send(job, message)

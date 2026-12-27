@@ -207,10 +207,10 @@ class Glossary:
         if not entries:
             return [EMPTY]
         lines = [f"{e['term']} {ARROW} {e['translation']}" for e in entries]
-        return _chunk([f"용어집 {len(entries)}개:", *lines])
+        return chunk_messages([f"용어집 {len(entries)}개:", *lines])
 
 
-def _chunk(lines: list[str]) -> list[str]:
+def chunk_messages(lines: list[str]) -> list[str]:
     """Join lines into messages of at most ``MAX_MESSAGE_CHARS`` each."""
     chunks: list[str] = []
     current: str | None = None
@@ -237,7 +237,7 @@ def _join(*sections: list[str]) -> list[str]:
     for section in sections:
         if section:
             lines += ([""] if lines else []) + section
-    return _chunk(lines) or [NO_CHANGE]
+    return chunk_messages(lines) or [NO_CHANGE]
 
 
 def _fmt(pair: Pair) -> str:
