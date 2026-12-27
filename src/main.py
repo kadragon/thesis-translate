@@ -106,6 +106,10 @@ def _extract(args: argparse.Namespace) -> int:
     except FileExistsError:
         logger.error(_OUTPUT_EXISTS, output)  # noqa: TRY400
         return 1
+    except (PermissionError, FileNotFoundError) as exc:
+        # Staging errors may identify a temporary file instead of the output.
+        exc.filename = output
+        raise
     logger.info("%d개 블록을 %s에 저장했습니다.", len(blocks), output)
     return 0
 
@@ -312,13 +316,14 @@ def _parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     """Run the CLI and return the process exit code."""
-    if os.environ.get(PLAIN_LOG_ENV) == "1":
-        # The bot consumes complete diagnostic lines before formatting its replies.
-        logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
-    else:
-        configure_logging()
     args = _parser().parse_args(argv)
     try:
+        # Keep diagnostics off a pipe carrying the extracted blocks.
+        pipe = args.handler is _extract and args.output and Path(args.output).is_fifo()
+        if pipe or os.environ.get(PLAIN_LOG_ENV) == "1":
+            logging.basicConfig(level=logging.INFO, format="%(message)s", force=True)
+        else:
+            configure_logging()
         code: int = args.handler(args)
     except FileNotFoundError as exc:
         logger.error("파일을 찾을 수 없습니다: %s", exc.filename or exc)  # noqa: TRY400

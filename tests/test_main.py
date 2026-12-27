@@ -1,5 +1,6 @@
 """Tests for the thesis-translate CLI."""
 
+import errno
 import logging
 import os
 import subprocess
@@ -106,6 +107,62 @@ def test_extract_preserves_file_created_during_extraction(tmp_path, caplog):
     assert code == 1
     assert out.read_text(encoding="utf-8") == "cleaned by hand"
     assert "--force" in caplog.text
+
+
+@pytest.mark.parametrize("concurrent", [False, True])
+def test_extract_without_hard_links(tmp_path, concurrent):
+    out = tmp_path / "new.txt"
+
+    def unsupported(_scratch, target):
+        if concurrent:
+            target.write_text("hand edited", encoding="utf-8")
+        raise PermissionError(errno.EPERM, "no hard links")
+
+    with (
+        patch("src.core.pdf_extractor.extract_pdf_text", return_value="Example"),
+        patch("os.link", side_effect=unsupported),
+    ):
+        code = main(["extract", "paper.pdf", "-o", str(out)])
+
+    assert code == int(concurrent)
+    expected = "hand edited" if concurrent else "  p.1\n\n  Example\n\n"
+    assert out.read_text(encoding="utf-8") == expected
+
+
+def test_extract_without_hard_links_cleans_up_failed_write(tmp_path):
+    out = tmp_path / "new.txt"
+    _expect_short_write(["extract", "paper.pdf", "-o", str(out)], hard_links=False)
+    assert not list(tmp_path.iterdir())
+
+
+def test_extract_reports_destination_when_hard_links_denied(tmp_path, caplog):
+    out = tmp_path / "new.txt"
+    denied = PermissionError(errno.EACCES, "denied", "scratch")
+    with (
+        patch("src.main.configure_logging"),
+        patch("src.main.extract_blocks", return_value=["p.1", "Example"]),
+        patch("os.link", side_effect=denied),
+    ):
+        assert main(["extract", "paper.pdf", "-o", str(out)]) == 1
+    assert str(out) in caplog.text
+    assert not out.exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux /dev/stdout")
+def test_forced_extract_to_stdout_pipe():
+    script = """
+from unittest.mock import patch
+from src.main import main
+
+with patch("src.main.extract_blocks", return_value=["p.1", "Example"]):
+    raise SystemExit(main(["extract", "paper.pdf", "--force", "-o", "/dev/stdout"]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, check=False, timeout=10
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == b"  p.1\n\n  Example\n\n"
 
 
 def test_extract_overwrites_with_force(tmp_path):
@@ -366,16 +423,27 @@ def test_write_requires_writable_directory(tmp_path, caplog, command):
     assert dst.read_text(encoding="utf-8") == original
 
 
-def _expect_short_write(command):
+def _expect_short_write(command, *, hard_links=True):
     # Only the child has a file size limit. Buffered output fails on flush.
     script = """
 import errno
+import os
 import resource
 import sys
 from unittest.mock import patch
 from src.main import main
 
-resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
+def limit_size():
+    resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
+
+if sys.argv.pop(1) == "False":
+    # Let staging succeed, then fail the exclusive write on flush.
+    def unsupported(*args):
+        limit_size()
+        raise PermissionError(errno.EPERM, "no hard links")
+    os.link = unsupported
+else:
+    limit_size()
 try:
     body = "Results. " * 80
     with patch("src.core.pdf_extractor.extract_pdf_text", return_value=body):
@@ -385,7 +453,7 @@ except OSError as exc:
 sys.exit(1)
 """
     result = subprocess.run(
-        [sys.executable, "-B", "-c", script, *command],
+        [sys.executable, "-B", "-c", script, str(hard_links), *command],
         capture_output=True,
         check=False,
     )
