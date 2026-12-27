@@ -657,32 +657,24 @@ def _reference_blocks(
         yield entry, entry, "reference"
 
 
-# Undotted initials alone also match "Vitamin D." or "Study II.".
-# Require a Vancouver volume followed by an issue or page delimiter.
-_NUMBERED_ENTRY = re.compile(
-    r"^(?:\[\d+\]|\d+\.)\s+(?:[A-Z]\.\s+\S|[^\W\d_][\w'-]*,\s+[A-Z]\.|"
-    r"[A-Z][\w'-]+\s+[A-Z]{1,3}(?:,\s+[A-Z][\w'-]+\s+[A-Z]{1,3})*\.\s+\S"
-    r".*\b\d{4};\s*\d+[:(])"
+_SOURCES_HEADING = re.compile(
+    r"(?:(?:primary|secondary|key|other)\s+)?sources[.:]?", re.IGNORECASE
 )
-_AUTHOR_YEAR = re.compile(r"^[^.]{1,150}(\.)?\s+\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S")
+_AUTHOR_YEAR = re.compile(
+    r"^[^\W\d_][\w.,'\u2019& -]{0,149}\s+\((?:\d{4}[a-z]?|n\.d\.)\)\."
+)
+_NUMBERED_ENTRY = re.compile(
+    r"^(?:\[\d+\]|\d+\.)\s+(?:\S+,\s+[A-Z]\.|\S+\s+[A-Z]{1,3}[,.].*\b\d{4};\s*\d+[:(])"
+)
 
 
 def _fallback_entry(source: str, heading: str) -> bool:
-    if _NUMBERED_ENTRY.match(source):
-        return True
-    if not (match := _AUTHOR_YEAR.match(source)):
+    # Only the current heading can authorize replacing a translation.
+    if not is_reference_heading(heading) and not _SOURCES_HEADING.fullmatch(
+        _NUMBERED_MARKUP.sub("", heading)
+    ):
         return False
-    # An unpunctuated name before a year can also be a narrative citation.
-    # Require a list heading instead of guessing which words belong to a name.
-    return bool(
-        match[1]
-        or is_reference_heading(heading)
-        or re.fullmatch(
-            r"(?:(?:primary|secondary|key|other)\s+)?sources[.:]?",
-            _NUMBERED_MARKUP.sub("", heading),
-            re.IGNORECASE,
-        )
-    )
+    return bool(_AUTHOR_YEAR.match(source) or _NUMBERED_ENTRY.match(source))
 
 
 def _pdf_entry_end(

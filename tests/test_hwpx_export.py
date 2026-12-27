@@ -443,9 +443,29 @@ def test_bibliography_subheadings_keep_original_entries(
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
     texts = [_text(p) for p in section.findall("{*}p")]
-    assert texts.count(first) == texts.count(second) == 1
-    assert "문헌 번역" not in _text(section)
+    if not pdf_entries and "### Books" in prefix:
+        assert first not in texts
+        assert texts.count("첫 문헌 번역") == 1
+    else:
+        assert texts.count(first) == 1
+        assert "첫 문헌 번역" not in texts
+    assert texts.count(second) == 1
+    assert "둘째 문헌 번역" not in texts
     assert "추가 분석." in texts
+
+
+def _without_pdf_entries(
+    inputs: tuple[Path, Path, Path], original: str, translated: str
+) -> list[str]:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(f"Learning Again\nReferences\n{original}\n", encoding="utf-8")
+    korean.write_text(f"다시 배우기\n참고문헌\n{translated}\n", encoding="utf-8")
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    return texts[texts.index("참고문헌") + 1 :]
 
 
 @pytest.mark.parametrize(
@@ -461,17 +481,24 @@ def test_bibliography_subheadings_keep_original_entries(
     ],
 )
 def test_fallback_entry(inputs: tuple[Path, Path, Path], entry: str) -> None:
-    pdf, source, korean = inputs
-    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
-    source.write_text(
-        f"Learning Again\nReferences\n## Sources\n{entry}\n", encoding="utf-8"
-    )
-    korean.write_text("다시 배우기\n참고문헌\n## 자료\n문헌 번역\n", encoding="utf-8")
+    assert _without_pdf_entries(
+        inputs, f"## Sources\n{entry}", "## 자료\n문헌 번역"
+    ) == ["자료", entry]
 
-    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
-    _, section = _parts(korean.with_suffix(".hwpx"))
-    assert _text(section).count(entry) == 1
-    assert "문헌 번역" not in _text(section)
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "Smith, J. (2020). Title.",
+        "Smith, J. A. (2020). Title. Press.",
+        "Smith, J., & Lee, K. (2020). Title.",
+        "Smith, J. A., et al. (2020). Title.",
+    ],
+)
+def test_author_list_under_references(
+    inputs: tuple[Path, Path, Path], entry: str
+) -> None:
+    assert _without_pdf_entries(inputs, entry, "문헌 번역") == [entry]
 
 
 @pytest.mark.parametrize("pdf_entries", [True, False])
@@ -505,8 +532,9 @@ def test_resumed_entry_keeps_surrounding_prose(
     assert "추가 분석" in texts
     assert "본문." in texts
     assert "이어지는 본문." in texts
-    assert texts.count(entry) == 1
-    assert "문헌 번역" not in texts
+    expected, unexpected = (entry, "문헌 번역") if pdf_entries else ("문헌 번역", entry)
+    assert texts.count(expected) == 1
+    assert unexpected not in texts
 
 
 @pytest.mark.parametrize(
@@ -518,48 +546,27 @@ def test_resumed_entry_keeps_surrounding_prose(
     ],
 )
 def test_numbered_prose_with_year(inputs: tuple[Path, Path, Path], prose: str) -> None:
-    pdf, source, korean = inputs
-    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
-    source.write_text(
-        f"Learning Again\nReferences\n## Survey\nRead this.\n{prose}\n",
-        encoding="utf-8",
+    texts = _without_pdf_entries(
+        inputs, f"## Survey\nRead this.\n{prose}", "## 설문\n안내문.\n번역된 항목."
     )
-    korean.write_text(
-        "다시 배우기\n참고문헌\n## 설문\n안내문.\n번역된 항목.\n", encoding="utf-8"
-    )
-
-    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
-    _, section = _parts(korean.with_suffix(".hwpx"))
-    assert [_text(p) for p in section.findall("{*}p")][-3:] == [
-        "설문",
-        "안내문.",
-        "번역된 항목.",
-    ]
+    assert texts == ["설문", "안내문.", "번역된 항목."]
 
 
 @pytest.mark.parametrize(
     "prose",
     [
         "The sample was drawn from Smith (2020). It covers 40 schools.",
+        "We followed the procedure of Smith et al. (2020). It covers 40 schools.",
+        "1. Later, A. Smith rated each item.",
         "In the second condition, A. Smith rated each item.",
         "Later, A. Smith rated each item.",
     ],
 )
 def test_data_sources_keeps_prose(inputs: tuple[Path, Path, Path], prose: str) -> None:
-    pdf, source, korean = inputs
-    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
-    source.write_text(
-        f"Learning Again\nReferences\n## Data sources\n{prose}\n", encoding="utf-8"
+    texts = _without_pdf_entries(
+        inputs, f"## Data sources\n{prose}", "## 자료 출처\n번역된 본문."
     )
-    korean.write_text(
-        "다시 배우기\n참고문헌\n## 자료 출처\n번역된 본문.\n", encoding="utf-8"
-    )
-
-    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
-    _, section = _parts(korean.with_suffix(".hwpx"))
-    texts = [_text(p) for p in section.findall("{*}p")]
-    assert texts[-2:] == ["자료 출처", "번역된 본문."]
-    assert prose not in texts
+    assert texts == ["자료 출처", "번역된 본문."]
 
 
 @pytest.mark.parametrize("page", ["", "p.453\n"])
@@ -613,23 +620,15 @@ def test_split_pdf_entry(inputs: tuple[Path, Path, Path]) -> None:
 
 
 def test_cited_analysis(inputs: tuple[Path, Path, Path]) -> None:
-    pdf, source, korean = inputs
-    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
-    source.write_text(
-        "Learning Again\nReferences\n## Further analysis\nThe effect persisted.\n"
+    texts = _without_pdf_entries(
+        inputs,
+        "## Further analysis\nThe effect persisted.\n"
         "This agrees with Smith (2020). It held.\n"
-        "We saw Smith (2020). It held.\nEnd.\n",
-        encoding="utf-8",
+        "We saw Smith (2020). It held.\nEnd.",
+        "## 추가 분석\n효과가 지속됐다.\n"
+        "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.\n후속 인용문.\n끝.",
     )
-    korean.write_text(
-        "다시 배우기\n참고문헌\n## 추가 분석\n효과가 지속됐다.\n"
-        "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.\n후속 인용문.\n끝.\n",
-        encoding="utf-8",
-    )
-
-    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
-    _, section = _parts(korean.with_suffix(".hwpx"))
-    assert [_text(p) for p in section.findall("{*}p")][-5:] == [
+    assert texts == [
         "추가 분석",
         "효과가 지속됐다.",
         "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.",
@@ -640,8 +639,9 @@ def test_cited_analysis(inputs: tuple[Path, Path, Path]) -> None:
 
 @pytest.mark.parametrize("pdf_entries", [True, False])
 @pytest.mark.parametrize("level", ["##", "###"])
+@pytest.mark.parametrize("heading", ["Books", "Key sources"])
 def test_separate_reference_note(
-    inputs: tuple[Path, Path, Path], level: str, *, pdf_entries: bool
+    inputs: tuple[Path, Path, Path], level: str, heading: str, *, pdf_entries: bool
 ) -> None:
     pdf, source, korean = inputs
     if not pdf_entries:
@@ -650,7 +650,7 @@ def test_separate_reference_note(
     second = "[2] Other, P. Work in progress."
     source.write_text(
         f"Learning Again\nReferences\n{level} About this list\n"
-        f"Works marked * are included.\n## Books\n{first}\n{second}\n"
+        f"Works marked * are included.\n## {heading}\n{first}\n{second}\n"
         "## Further analysis\nThe effect persisted.\n"
         "## Survey\n1. How often do you read?\n"
         f"Appendix A\n## Quoted examples\n{first}\n",
@@ -667,8 +667,12 @@ def test_separate_reference_note(
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
     texts = [_text(p) for p in section.findall("{*}p")]
-    assert texts.count(first) == texts.count(second) == 1
-    assert "문헌 번역" not in _text(section)
+    if pdf_entries or heading == "Key sources":
+        assert texts.count(first) == texts.count(second) == 1
+        assert "문헌 번역" not in _text(section)
+    else:
+        assert first not in texts and second not in texts
+        assert texts.count("첫 문헌 번역") == texts.count("둘째 문헌 번역") == 1
     assert "효과가 지속됐다." in texts
     assert "1. 얼마나 자주 읽습니까?" in texts
     assert "예시 번역" in texts
@@ -677,20 +681,12 @@ def test_separate_reference_note(
 def test_numbered_entry_under_nested_heading_without_pdf_entries(
     inputs: tuple[Path, Path, Path],
 ) -> None:
-    pdf, source, korean = inputs
-    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
-    source.write_text(
-        "Learning Again\nReferences\n## Sources\n### Articles\n2. B. Second title.\n",
-        encoding="utf-8",
+    texts = _without_pdf_entries(
+        inputs,
+        "## Sources\n### Articles\n2. B. Second title.",
+        "## 자료\n### 논문\n둘째 문헌 번역",
     )
-    korean.write_text(
-        "다시 배우기\n참고문헌\n## 자료\n### 논문\n둘째 문헌 번역\n", encoding="utf-8"
-    )
-
-    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
-    _, section = _parts(korean.with_suffix(".hwpx"))
-    assert "2. B. Second title." in _text(section)
-    assert "둘째 문헌 번역" not in _text(section)
+    assert texts == ["자료", "논문", "둘째 문헌 번역"]
 
 
 def test_flat_content_and_table_source_are_not_document_headings_or_citations(
