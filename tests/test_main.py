@@ -862,3 +862,28 @@ def test_extract_resolves_parent_after_directory_symlink(tmp_path, force):
 
     assert (real / output.name).read_text(encoding="utf-8") == "  p.1\n\n  New.\n\n"
     assert not (tmp_path / output.name).exists()
+
+
+def test_forced_extract_rejects_a_link_through_a_missing_directory(tmp_path):
+    output = tmp_path / "paper_en.txt"
+    output.symlink_to("missing/../new.txt")
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        code = main(["extract", "paper.pdf", "--force", "-o", str(output)])
+
+    assert code == 1
+    assert output.is_symlink()
+    assert not (tmp_path / "new.txt").exists()
+
+
+def test_forced_extract_creates_a_missing_leaf_through_links(tmp_path):
+    output = tmp_path / "paper_en.txt"
+    output.symlink_to("alias")
+    (tmp_path / "alias").symlink_to("new.txt")
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        assert main(["extract", "paper.pdf", "--force", "-o", str(output)]) == 0
+
+    assert output.is_symlink()
+    assert (tmp_path / "alias").is_symlink()
+    assert (tmp_path / "new.txt").read_text(encoding="utf-8") == "  p.1\n\n  New.\n\n"
