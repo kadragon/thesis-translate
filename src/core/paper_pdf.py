@@ -50,9 +50,11 @@ _WORD_GAP = 0.13  # of the text size; some PDFs have no space characters
 
 # A compact en dash joins number components. A spaced dash introduces the title.
 _NUMBER_PART = r"[.\u2013-]\d+"
+# In "Table 1\u20132019 survey results", the year starts the title.
+_TABLE_NUMBER_PART = rf"(?!\u2013[12]\d{{3}}(?:년|\s+\S)){_NUMBER_PART}"
 # Keep the whole number: "Table 1.2 shows ..." cannot backtrack to "Table 1.".
 TABLE_CAPTION = re.compile(
-    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_NUMBER_PART})*+|(?-i:[IVXLC]+))"
+    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_TABLE_NUMBER_PART})*+|(?-i:[IVXLC]+))"
     r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,

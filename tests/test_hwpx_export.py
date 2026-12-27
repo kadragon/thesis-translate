@@ -2142,6 +2142,26 @@ def test_manual_table_dashes(
     ]
 
 
+def test_table_year_title(inputs: tuple[Path, Path, Path]) -> None:
+    pdf, source, korean = inputs
+    caption = "Table 1\u20132019 survey results"
+    _one_page_pdf(
+        pdf,
+        _caption(50, 100, "Learning Again")
+        + _caption(50, 190, caption)
+        + _boxed_grid(50, 200, 550, 320, "Group Score A 10"),
+    )
+    source.write_text(f"Learning Again\n{caption}\n", encoding="utf-8")
+    korean.write_text("다시 배우기\n표 1\u20132019년 조사 결과\n", encoding="utf-8")
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert [_text(p) for p in section.findall("{*}p")][-2:] == [
+        "표 1. 2019년 조사 결과",
+        "GroupScoreA10",
+    ]
+
+
 @pytest.mark.parametrize("grid", [True, False])
 def test_wrapped_compound_caption(tmp_path: Path, grid: bool) -> None:
     pdf = tmp_path / "paper.pdf"
