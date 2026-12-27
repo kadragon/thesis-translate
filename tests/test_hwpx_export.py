@@ -494,6 +494,42 @@ def test_cited_analysis(inputs: tuple[Path, Path, Path]) -> None:
     ]
 
 
+@pytest.mark.parametrize("pdf_entries", [True, False])
+@pytest.mark.parametrize("level", ["##", "###"])
+def test_separate_reference_note(
+    inputs: tuple[Path, Path, Path], level: str, *, pdf_entries: bool
+) -> None:
+    pdf, source, korean = inputs
+    if not pdf_entries:
+        _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    first = "Example, J. (2020). Learning to learn. Example Press."
+    second = "[2] Other, P. Work in progress."
+    source.write_text(
+        f"Learning Again\nReferences\n{level} About this list\n"
+        f"Works marked * are included.\n## Books\n{first}\n{second}\n"
+        "## Further analysis\nThe effect persisted.\n"
+        "## Survey\n1. How often do you read?\n"
+        f"Appendix A\n## Quoted examples\n{first}\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        f"다시 배우기\n참고문헌\n{level} 목록 안내\n별표가 있는 문헌을 포함했다.\n"
+        "## 도서\n첫 문헌 번역\n둘째 문헌 번역\n"
+        "## 추가 분석\n효과가 지속됐다.\n## 설문\n1. 얼마나 자주 읽습니까?\n"
+        "부록 A\n## 인용 예시\n예시 번역\n",
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts.count(first) == texts.count(second) == 1
+    assert "문헌 번역" not in _text(section)
+    assert "효과가 지속됐다." in texts
+    assert "1. 얼마나 자주 읽습니까?" in texts
+    assert "예시 번역" in texts
+
+
 def test_numbered_entry_under_nested_heading_without_pdf_entries(
     inputs: tuple[Path, Path, Path],
 ) -> None:

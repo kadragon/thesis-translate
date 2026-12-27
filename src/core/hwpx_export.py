@@ -703,15 +703,17 @@ def _place_references(
 ) -> Iterator[tuple[str, str, str]]:
     start = _reference_start(blocks)
     entries = {text_key(entry) for entry in references} if start is not None else set()
-    in_references = False
+    check_sections = in_references = False
     for index, (source, text) in enumerate(blocks):
         if index == start:
-            in_references = True
+            check_sections = in_references = True
             yield from _reference_blocks("References", references)
             continue
+        # A note can occupy its own section before the list resumes. Only a
+        # definite boundary such as an appendix ends the search for sections.
         if follows_references(source):
-            in_references = False
-        elif in_references and (heading := _NUMBERED_MARKUP.match(source)):
+            check_sections = in_references = False
+        elif check_sections and (heading := _NUMBERED_MARKUP.match(source)):
             in_references = _bibliography_section(
                 blocks, index, len(heading[1]), entries
             )
