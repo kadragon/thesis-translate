@@ -543,6 +543,29 @@ def test_supplied_acronym(
     assert later in texts
 
 
+def test_pronoun_does_not_consume_acronym_gloss(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "Learning Again\nTell us about America.\nThe US economy grew.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n우리에게 미국 이야기를 해 주세요.\n미국 경제가 성장했다.\n",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"US","translation":"미국"}]', encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "우리에게 미국 이야기를 해 주세요." in texts
+    assert "미국(US) 경제가 성장했다." in texts
+
+
 def test_exact_plural_term(inputs: tuple[Path, Path, Path]) -> None:
     pdf, source, korean = inputs
     source.write_text(
