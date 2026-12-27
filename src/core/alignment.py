@@ -316,7 +316,13 @@ def _read_term_file(path: Path) -> list[dict[str, str]]:
     except json.JSONDecodeError as exc:
         msg = f"{path}: {exc}"
         raise ValueError(msg) from exc
-    return check_term_entries(data, path)
+    entries = check_term_entries(data, path)
+    # The bot editor must still be able to repair a blank translation.
+    for index, entry in enumerate(entries, 1):
+        if not entry["term"].strip() or not entry["translation"].strip():
+            msg = f"{path} #{index}: 원어나 번역어가 비어 있습니다."
+            raise ValueError(msg)
+    return entries
 
 
 def check_term_entries(data: object, path: Path) -> list[dict[str, Any]]:
@@ -327,15 +333,10 @@ def check_term_entries(data: object, path: Path) -> list[dict[str, Any]]:
     if not isinstance(data, list) or not all(
         isinstance(entry, dict)
         and isinstance(entry.get("term"), str)
-        and entry["term"].strip()
         and isinstance(entry.get("translation"), str)
-        and entry["translation"].strip()
         for entry in data
     ):
-        msg = (
-            f'{path}: expected [{{"term": ..., "translation": ...}}] '
-            "(non-blank strings)"
-        )
+        msg = f'{path}: expected [{{"term": ..., "translation": ...}}]'
         raise ValueError(msg)
     return data
 
