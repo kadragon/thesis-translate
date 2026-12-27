@@ -316,7 +316,13 @@ def _read_term_file(path: Path) -> list[dict[str, str]]:
     except json.JSONDecodeError as exc:
         msg = f"{path}: {exc}"
         raise ValueError(msg) from exc
-    return check_term_entries(data, path)
+    entries = check_term_entries(data, path)
+    # The bot editor must still be able to repair a blank translation.
+    for index, entry in enumerate(entries, 1):
+        if not entry["term"].strip() or not entry["translation"].strip():
+            msg = f"{path} #{index}: 원어나 번역어가 비어 있습니다."
+            raise ValueError(msg)
+    return entries
 
 
 def check_term_entries(data: object, path: Path) -> list[dict[str, Any]]:
@@ -391,17 +397,15 @@ def find_term_violations(
 
     Assumes the two block lists are already aligned.
     """
-    patterns = [
-        (
-            re.compile(
-                rf"\b{re.escape(entry['term'])}(?:s|es)?\b",
-                # All-caps acronyms (IT, US) would otherwise match common words.
-                0 if entry["term"].isupper() else re.IGNORECASE,
-            ),
-            entry,
-        )
-        for entry in terms
-    ]
+    patterns = []
+    for entry in terms:
+        term = entry["term"].strip()
+        # A leading or trailing hyphen marks the attached side of an affix.
+        left = "" if term.startswith("-") else r"(?<!\w)"
+        right = "" if term.endswith("-") else r"(?:s|es)?(?!\w)"
+        # All-caps acronyms (IT, US) would otherwise match common words.
+        flags = 0 if term.isupper() else re.IGNORECASE
+        patterns.append((re.compile(left + re.escape(term) + right, flags), entry))
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
         found.extend(

@@ -334,6 +334,33 @@ def test_find_term_violations_ignores_terms_inside_parenthetical_citations():
     ]
 
 
+@pytest.mark.parametrize(
+    ("term", "text"),
+    [
+        ("-based", "school-based study"),
+        ("pre-", "pre-service"),
+        ("model ", "a model used"),
+    ],
+)
+def test_find_term_violations_keeps_affixes_and_padded_terms(term, text):
+    terms = [{"term": term, "translation": "지정어"}]
+
+    assert find_term_violations(["p.1", text], ["p.1", "누락"], terms)
+
+
+def test_find_term_violations_matches_punctuation_at_term_edges():
+    terms = [
+        {"term": "C++", "translation": "시플러스플러스"},
+        {"term": ".NET", "translation": "닷넷"},
+    ]
+    source = ["p.1", "Use C++ and .NET.", "Try C++17 and ASP.NET."]
+
+    assert find_term_violations(source, ["p.1", "사용한다.", "시도한다."], terms) == [
+        "p.1 #1: C++ → 시플러스플러스 없음: Use C++ and .NET.",
+        "p.1 #1: .NET → 닷넷 없음: Use C++ and .NET.",
+    ]
+
+
 def test_find_term_violations_matches_plural_but_not_substrings():
     terms = [{"term": "model", "translation": "모델"}]
     source = ["p.1", "Two models.", "A modeling tool."]
@@ -441,6 +468,18 @@ def test_find_term_shadows_rejects_malformed_entries(tmp_path):
 
     with pytest.raises(ValueError, match=r"terms\.json"):
         find_term_shadows([bad])
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ['{"term": "", "translation": "번역어"}', '{"term": "model", "translation": "  "}'],
+)
+def test_load_terms_rejects_blank_fields(tmp_path, entry):
+    glossary = tmp_path / "terms.json"
+    glossary.write_text(f"[{entry}]", encoding="utf-8")
+
+    with pytest.raises(ValueError, match=r"terms\.json"):
+        load_terms([glossary])
 
 
 def test_load_terms_rejects_malformed_entries(tmp_path):
