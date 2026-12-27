@@ -385,21 +385,22 @@ def find_term_shadows(paths: list[Path]) -> list[TermShadow]:
     return shadows
 
 
-# Match a name or quoted title and a year ending a citation component.
+# The year can end a citation or precede a locator, range or another source.
 _CITATION = re.compile(
-    r"\((?:(?:[Ss]ee(?: also)?|e\.g\.,?|cf\.)\s+)?(?P<author>[^()]*?[^()\s])"
-    r"(?:,\s*|\s+)(?:ca?\.\s+)?(?:19|20)\d{2}[a-z]?(?=[,;:)])[^()]*\)"
+    r"\((?P<credit>[^()]*?)\b(?:19|20)\d{2}[a-z]?\b"
+    r"(?=\s*(?:[,;:)/\u2013-]|pp?\.))[^()]*\)"
+)
+_DATE_PREPOSITION = r"(?i:in|on|since|during|from|until|before|after|by)"
+_DATED_PROSE = re.compile(
+    rf"^{_DATE_PREPOSITION}\b|\b{_DATE_PREPOSITION}$"
+    rf"|\s(?!cited\b)[a-z]+ed\s+{_DATE_PREPOSITION}\b"
 )
 
 
 def _omit_citation(match: re.Match[str]) -> str:
-    author = match["author"].strip()
-    if author.startswith(("“", '"', "\u2018")):
-        return " "
-    # A date or location after a preposition belongs to the surrounding prose.
-    if not author[:1].isupper() or re.search(
-        r"\b(?:in|since|during|from|until|before|after)(?:\s+\S+)?$", author
-    ):
+    credit = match["credit"].strip()
+    # "surveyed in South Korea" is prose, "Council in Education" is a name.
+    if credit.islower() or _DATED_PROSE.search(credit):
         return match[0]
     return " "
 

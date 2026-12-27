@@ -335,6 +335,10 @@ def test_find_term_violations_reports_missing_korean_term():
         "adult learners surveyed in March 2022",
         "adult learners surveyed in Korea, 2022",
         "In 2022 adult learners rose",
+        "In 2022, adult learners rose",
+        "In March 2022, adult learners rose",
+        "Adult learners surveyed in South Korea, 2022",
+        "Adult learners surveyed on March 5, 2022",
         "adult learners, 2000 people",
     ],
 )
@@ -353,6 +357,11 @@ def test_find_term_violations_keeps_survey_year_prose(prose):
     [
         "Council for Adult Learners, 2022",
         "Council for Adult Learners 2022",
+        "Center for Adult Learners in Education, 2022",
+        "van der Berg & Adult Learners Council, 2022",
+        "see, e.g., Adult Learners Council, 2022",
+        "as cited in Adult Learners Council, 2022",
+        "Adult Learners Council, 2022\u20132023",
         "“Adult learners,” 2022",
         "Adult Learners Institute, ca. 2005",
         "Adult Learners Council et al 2022",
