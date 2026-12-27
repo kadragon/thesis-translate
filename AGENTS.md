@@ -32,8 +32,9 @@
 
 - `src/core/` is pure (no I/O beyond the files it is handed, no Telegram, no subprocess to
   `claude`). The bot lives in `src/bot/` and calls the CLI/skill, never the reverse.
-- Paper outputs (`*.txt`, `*_terms.json`, `*_review.md`) sit in the repo root and are
-  gitignored (`*.txt`); do not commit them or clean them up unasked.
+- Keep generated text, terms, reviews, table JSON and HWPX files out of commits.
+  `extract` defaults to the current directory, `hwpx-tables` to the PDF's directory,
+  `dual` to the source's and `hwpx` to the translation's. Do not clean them up unasked.
 - Bulk edits on Korean text: Python with explicit UTF-8, never `sed`/`perl` with non-ASCII
   literals (they corrupt bytes on macOS).
 - `extract` refuses to overwrite an existing `_en.txt` (hand cleanup lives there); `--force`
@@ -43,7 +44,8 @@
 
 - TDD required: add a failing test for each behavior change, then implement the minimum code.
 - Do not mix structural and behavioral changes in a single commit.
-- Run the full suite before committing (`uv run pytest`; pre-commit runs ruff, mypy, pytest).
+- Run the full suite before committing (`uv run pytest`). Pre-commit runs ruff, mypy and
+  pytest for Python changes.
 
 ## Language Policy
 

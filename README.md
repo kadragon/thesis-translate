@@ -39,7 +39,7 @@ uv run thesis-translate dual paper_en.txt paper_ko.txt  # 원문 병기본 paper
 
 `--start-page`에는 추출을 시작할 쪽에 인쇄된 번호를 넣습니다. PDF 첫 장이 표지라면 `--first-pdf-page 2`를 추가합니다. `extract`는 여러 쪽에 반복되는 머리말·꼬리말과 감지한 표 격자 안의 글자를 제외하고 그림·표 제목과 표 주석(`Note.`)은 남깁니다. 기존 원문 파일을 덮어쓰려면 `--force`가 필요합니다.
 
-`verify`는 구조가 다르면 문제가 있는 쪽을 알리고 종료 코드 1을 반환합니다. 번역문이 비었거나 쪽 표시만 있어도 실패합니다. 한글이 없거나 길이가 의심스러운 문단, 숫자·용어·그림 및 표 번호의 불일치는 경고만 합니다. 점이나 붙임표가 들어간 번호, 로마 숫자, 연속된 번호를 범위로 옮긴 경우도 확인합니다.
+`verify`는 구조가 다르면 문제가 있는 쪽을 알리고 종료 코드 1을 반환합니다. 번역문이 비었거나 쪽 표시만 있어도 실패합니다. 한글이 없거나 길이가 의심스러운 문단, 숫자 누락, 같은 수치의 백분율과 퍼센트포인트 혼동, 용어·그림 및 표 번호의 불일치는 경고만 합니다. 점이나 붙임표가 들어간 번호, 로마 숫자, 연속된 번호를 범위로 옮긴 경우도 확인합니다.
 
 ### 용어집 점검
 
@@ -58,7 +58,7 @@ uv run thesis-translate terms-check --source paper_en.txt
 
 ```bash
 uv run thesis-translate hwpx-tables paper.pdf -o paper_tables.json
-# paper_tables.json을 paper_tables_ko.json으로 복사해 표 셀과 주석을 번역
+# paper_tables.json을 paper_tables_ko.json으로 복사해 표 셀을 번역하고 번역문에 빠진 표 제목·주석도 번역
 uv run thesis-translate hwpx paper.pdf paper_en.txt paper_ko.txt --tables paper_tables_ko.json
 ```
 
@@ -70,7 +70,7 @@ PDF에서 확인하기 어려운 서지 항목은 빈칸으로 남깁니다. 번
 
 환경 변수 `TELEGRAM_BOT_TOKEN`에 봇 토큰을, `TELEGRAM_ALLOWED_CHAT_IDS`에 허용할 채팅 ID를 쉼표로 구분해 설정한 뒤 저장소 최상위 폴더에서 `uv run thesis-translate-bot`을 실행합니다. 봇은 허용된 채팅의 PDF만 받아 `claude -p`로 한 번에 한 편씩 번역합니다.
 
-검증에 실패하면 문서를 보내지 않습니다. 검증을 통과하면 한글 문서를 보내고, 한글 문서 생성에 실패하면 사유와 함께 번역문 TXT를 보냅니다. 컨테이너 배포 방법은 [운영 안내서](docs/runbook.md)에 있습니다.
+검증에 실패하면 문서를 보내지 않습니다. 검증을 통과하면 한글 문서를 보내고, 한글 문서 생성에 실패하면 사유와 함께 번역문 TXT를 보냅니다. 전송할 파일이 50 MiB를 넘거나 업로드에 실패하면 서버의 파일 경로를 알려 줍니다. 컨테이너 배포 방법은 [운영 안내서](docs/runbook.md)에 있습니다.
 
 ## 라이선스
 
