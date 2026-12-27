@@ -413,7 +413,13 @@ def test_explicit_heading_ends_aligned_references(
 
 @pytest.mark.parametrize("pdf_entries", [True, False])
 @pytest.mark.parametrize(
-    "prefix", ["", "### Books\n", "Works marked * are included.\n"]
+    "prefix",
+    [
+        "",
+        "### Books\n",
+        "Works marked * are included.\n",
+        "Works marked * are included.\n### Books\n",
+    ],
 )
 def test_bibliography_subheadings_keep_original_entries(
     inputs: tuple[Path, Path, Path], prefix: str, *, pdf_entries: bool

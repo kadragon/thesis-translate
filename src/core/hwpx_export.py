@@ -45,7 +45,7 @@ _TERM_END = (
     r"부터|까지|보다|처럼|라고|이라는|이다|하고|하며|하는|했다|한다)(?:은|는|도|만)?(?!\w))"
 )
 _SOURCE_LINE = re.compile(r"^(?:출처|source)\s*:\s*", re.IGNORECASE)
-_NUMBERED_MARKUP = re.compile(r"^#{1,3}\s+")
+_NUMBERED_MARKUP = re.compile(r"^(#{1,3})\s+")
 _SECONDARY_ABSTRACT = re.compile(r"^(?:resumen|resumo)$", re.IGNORECASE)
 _KEYWORDS = re.compile(
     r"^(?:keywords|palabras clave|palavras-chave|키워드|주제어)\s*:", re.IGNORECASE
@@ -665,7 +665,7 @@ _BIBLIOGRAPHY_ENTRY = re.compile(
 
 
 def _bibliography_section(
-    blocks: list[tuple[str, str]], start: int, entries: set[str]
+    blocks: list[tuple[str, str]], start: int, level: int, entries: set[str]
 ) -> bool:
     """Look past nested headings and introductory notes within this section."""
     seen_text = False
@@ -675,8 +675,8 @@ def _bibliography_section(
             continue
         if follows_references(source):
             break
-        if _NUMBERED_MARKUP.match(source):
-            if seen_text:
+        if heading := _NUMBERED_MARKUP.match(source):
+            if seen_text and len(heading[1]) <= level:
                 break
             continue
         seen_text = True
@@ -701,8 +701,10 @@ def _place_references(
             continue
         if follows_references(source):
             in_references = False
-        elif in_references and _NUMBERED_MARKUP.match(source):
-            in_references = _bibliography_section(blocks, index, entries)
+        elif in_references and (heading := _NUMBERED_MARKUP.match(source)):
+            in_references = _bibliography_section(
+                blocks, index, len(heading[1]), entries
+            )
         if not in_references or PAGE_MARKER.fullmatch(source):
             yield source, text, ""
         elif not references:
