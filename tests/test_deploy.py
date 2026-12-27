@@ -32,7 +32,11 @@ case "$*" in
   "exec legacy-id ls -A /jobs")
     [ -f "$state/legacy_probe_error" ] && exit 1
     [ -f "$state/busy" ] && echo job-id; exit 0 ;;
-  "rm -f thesis-bot") touch "$state/removed"; exit 0 ;;
+  "ps -aq --filter name=^/thesis-bot$")
+    [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
+  "rm -f thesis-bot"|"rm -f legacy-id")
+    [ -f "$state/fail_remove" ] && exit 1
+    touch "$state/removed"; exit 0 ;;
   "compose build")
     echo build >> "$state/calls"
     if [ -f "$state/overlap" ]; then
@@ -234,6 +238,20 @@ def test_legacy_bot_must_be_idle_before_removal(server, condition):
     assert _deploy(checkout, env).returncode == 0
     assert (state / "removed").exists()
     assert _calls(state) == ["build", "up"]
+
+
+def test_failed_legacy_removal_prevents_two_pollers_and_retries(server):
+    checkout, state, env = server
+    (state / "legacy").touch()
+    (state / "fail_remove").touch()
+
+    assert _deploy(checkout, env).returncode != 0
+    assert _calls(state) == ["build"]
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+    (state / "fail_remove").unlink()
+    assert _deploy(checkout, env).returncode == 0
+    assert _calls(state) == ["build", "build", "up"]
 
 
 def test_busy_bot_defers_auto_deploy(server):

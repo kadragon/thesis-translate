@@ -119,7 +119,11 @@ main() {
   done
 
   # Only one bot may poll the token: also remove the pre-Compose `docker run` container.
-  docker rm -f thesis-bot 2>/dev/null || true
+  local legacy
+  legacy=$(docker ps -aq --filter 'name=^/thesis-bot$')
+  if [ -n "$legacy" ]; then
+    docker rm -f "$legacy"
+  fi
   docker compose up -d --no-build
   docker compose ps
   bot_running || { echo "봇 컨테이너가 실행되지 않았습니다." >&2; exit 1; }
