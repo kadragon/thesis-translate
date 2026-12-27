@@ -831,3 +831,15 @@ def test_extract_judges_scans_before_cleanup_empties_table_pages(tmp_path):
     with patch("src.core.pdf_extractor.extract_pdf_text", side_effect=text):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 0
     assert out.read_text(encoding="utf-8") == "  p.1\n\n  Title\n\n  p.2\n\n  p.3\n\n"
+
+
+def test_forced_extract_does_not_skip_a_missing_directory(tmp_path):
+    original = tmp_path / "paper_en.txt"
+    original.write_text("hand edited", encoding="utf-8")
+    output = tmp_path / "missing" / ".." / original.name
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        code = main(["extract", "paper.pdf", "--force", "-o", str(output)])
+
+    assert original.read_text(encoding="utf-8") == "hand edited"
+    assert code == 1
