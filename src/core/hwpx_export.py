@@ -45,7 +45,7 @@ _TERM_END = (
     r"부터|까지|보다|처럼|라고|이라는|이다|하고|하며|하는|했다|한다)(?:은|는|도|만)?(?!\w))"
 )
 _SOURCE_LINE = re.compile(r"^(?:출처|source)\s*:\s*", re.IGNORECASE)
-_NUMBERED_MARKUP = re.compile(r"^#{1,3}\s+")
+_NUMBERED_MARKUP = re.compile(r"^(#{1,3})\s+")
 _SECONDARY_ABSTRACT = re.compile(r"^(?:resumen|resumo)$", re.IGNORECASE)
 _KEYWORDS = re.compile(
     r"^(?:keywords|palabras clave|palavras-chave|키워드|주제어)\s*:", re.IGNORECASE
@@ -56,8 +56,8 @@ _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 def _source_term(forms: dict[str, str], source: str) -> str:
     folded = source.casefold()
     for form, term in forms.items():
-        # An inferred acronym plural like ITs must not match "its".
-        sensitive = term.isupper() and form != term
+        # Match acronyms and their plurals as in verify: US vs us, ITs vs its.
+        sensitive = term.isupper()
         word = form if sensitive else form.casefold()
         if re.search(
             rf"(?<!\w){re.escape(word)}(?!\w)", source if sensitive else folded
@@ -656,10 +656,43 @@ def _reference_blocks(
         yield entry, entry, "reference"
 
 
+# Without PDF entries, look for an author and initials or an author-year
+# reference. A list number or a narrative citation alone can start ordinary prose.
+_BIBLIOGRAPHY_ENTRY = re.compile(
+    r"^(?:(?:\[\d+\]|\d+\.)\s+[A-Z]\.\s+\S|[^,]{1,80},\s+[A-Z]\.|"
+    r"[^.]{1,150}\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
+)
+
+
+def _bibliography_section(
+    blocks: list[tuple[str, str]], start: int, level: int, entries: set[str]
+) -> bool:
+    """Look past nested headings and introductory notes within this section."""
+    seen_text = False
+    for i in range(start + 1, len(blocks)):
+        source = blocks[i][0]
+        if PAGE_MARKER.fullmatch(source):
+            continue
+        if follows_references(source):
+            break
+        if heading := _NUMBERED_MARKUP.match(source):
+            if seen_text and len(heading[1]) <= level:
+                break
+            continue
+        seen_text = True
+        if entries:
+            if text_key(source) in entries:
+                return True
+        elif _BIBLIOGRAPHY_ENTRY.match(source):
+            return True
+    return False
+
+
 def _place_references(
     blocks: list[tuple[str, str]], references: list[str]
 ) -> Iterator[tuple[str, str, str]]:
     start = _reference_start(blocks)
+    entries = {text_key(entry) for entry in references} if start is not None else set()
     in_references = False
     for index, (source, text) in enumerate(blocks):
         if index == start:
@@ -668,6 +701,10 @@ def _place_references(
             continue
         if follows_references(source):
             in_references = False
+        elif in_references and (heading := _NUMBERED_MARKUP.match(source)):
+            in_references = _bibliography_section(
+                blocks, index, len(heading[1]), entries
+            )
         if not in_references or PAGE_MARKER.fullmatch(source):
             yield source, text, ""
         elif not references:

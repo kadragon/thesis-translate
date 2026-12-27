@@ -378,6 +378,95 @@ def test_reference_boundaries_preserve_toc_and_translated_appendix(
     assert "예시 번역" not in text
 
 
+@pytest.mark.parametrize("pdf_entries", [True, False])
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "The effect persisted.",
+        "Smith and Lee (2020) found an effect.",
+        "1. How often do you read?",
+    ],
+)
+def test_explicit_heading_ends_aligned_references(
+    inputs: tuple[Path, Path, Path], prose: str, *, pdf_entries: bool
+) -> None:
+    pdf, source, korean = inputs
+    if not pdf_entries:
+        _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        "Learning Again\nReferences\nExample, J. (2020). Learning to learn.\n"
+        f"p.453\n## Additional analyses\n{prose}\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n예시 번역\np.453\n## 추가 분석\n효과가 지속됐다.\n",
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    start = texts.index("[p.453]")
+    assert texts[start : start + 3] == ["[p.453]", "추가 분석", "효과가 지속됐다."]
+    assert "예시 번역" not in texts
+
+
+@pytest.mark.parametrize("pdf_entries", [True, False])
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "",
+        "### Books\n",
+        "Works marked * are included.\n",
+        "Works marked * are included.\n### Books\n",
+    ],
+)
+def test_bibliography_subheadings_keep_original_entries(
+    inputs: tuple[Path, Path, Path], prefix: str, *, pdf_entries: bool
+) -> None:
+    pdf, source, korean = inputs
+    if not pdf_entries:
+        _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    first = "Example, J. (2020). Learning to learn. Example Press."
+    second = "[2] Other, P. Work in progress."
+    source.write_text(
+        f"Learning Again\nReferences\n## Primary sources\n{prefix}p.2\n{first}\n"
+        f"## Secondary sources\n{second}\n## Further work\nMore analysis.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        f"다시 배우기\n참고문헌\n## 1차 문헌\n{prefix}p.2\n첫 문헌 번역\n"
+        "## 2차 문헌\n둘째 문헌 번역\n## 후속 연구\n추가 분석.\n",
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts.count(first) == texts.count(second) == 1
+    assert "문헌 번역" not in _text(section)
+    assert "추가 분석." in texts
+
+
+def test_numbered_entry_under_nested_heading_without_pdf_entries(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        "Learning Again\nReferences\n## Sources\n### Articles\n2. B. Second title.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n## 자료\n### 논문\n둘째 문헌 번역\n", encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert "2. B. Second title." in _text(section)
+    assert "둘째 문헌 번역" not in _text(section)
+
+
 def test_flat_content_and_table_source_are_not_document_headings_or_citations(
     inputs: tuple[Path, Path, Path],
 ) -> None:
@@ -519,6 +608,29 @@ def test_supplied_acronym(
     texts = [_text(p) for p in section.findall("{*}p")]
     assert first in texts
     assert later in texts
+
+
+def test_pronoun_does_not_consume_acronym_gloss(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "Learning Again\nTell us about America.\nThe US economy grew.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n우리에게 미국 이야기를 해 주세요.\n미국 경제가 성장했다.\n",
+        encoding="utf-8",
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"US","translation":"미국"}]', encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "우리에게 미국 이야기를 해 주세요." in texts
+    assert "미국(US) 경제가 성장했다." in texts
 
 
 def test_exact_plural_term(inputs: tuple[Path, Path, Path]) -> None:
@@ -851,7 +963,13 @@ def test_keeps_original_references_before_translated_table_and_figure_captions(
 
 
 @pytest.mark.parametrize(
-    ("label", "number"), [("Figure 3-1", "3-1"), ("Figure 3.1", "3.1"), ("Fig.1", "1")]
+    ("label", "number"),
+    [
+        ("Figure 3-1", "3-1"),
+        ("Figure 3\u20131", "3\u20131"),
+        ("Figure 3.1", "3.1"),
+        ("Fig.1", "1"),
+    ],
 )
 def test_figure_after_references(tmp_path: Path, label: str, number: str) -> None:
     pdf = tmp_path / "paper.pdf"
@@ -970,7 +1088,8 @@ def _pages_pdf(path: Path, *streams: str, structure: tuple[str, ...] = ()) -> No
         f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
-    for index, stream in enumerate(streams):
+    for index, content in enumerate(streams):
+        stream = content.replace("\u2013", r"\261")  # Helvetica StandardEncoding
         elements += [
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
             b"/Resources << /Font << /F1 3 0 R >> >> "
@@ -1938,6 +2057,7 @@ def test_running_text_with_a_page_number_is_not_a_reference(tmp_path: Path):
     [
         ("1.1", ". 2 groups", ". 2개 집단"),
         ("1-2", ". 2 groups", ". 2개 집단"),
+        ("1\u20132", ". 2 groups", ". 2개 집단"),
         ("2.3.4", ". 2 groups", ". 2개 집단"),
         ("3.1", " Descriptive statistics", " 기술 통계"),
     ],

@@ -48,15 +48,17 @@ _LINE_SLACK = 2  # lines side by side start about this close together
 _SECTION_GAP = 40  # beside a heading across both columns, from line to line
 _WORD_GAP = 0.13  # of the text size; some PDFs have no space characters
 
+# A compact en dash joins number components. A spaced dash introduces the title.
+_NUMBER_PART = r"[.\u2013-]\d+"
 # Keep the whole number: "Table 1.2 shows ..." cannot backtrack to "Table 1.".
 TABLE_CAPTION = re.compile(
-    r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)*+|(?-i:[IVXLC]+))"
+    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_NUMBER_PART})*+|(?-i:[IVXLC]+))"
     r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
 _SPACED_CAPTION = re.compile(
-    r"^(?:table|tabla|tabela|표)\s+(\d+(?:[.-]\d+)+)\s+(.+)$", re.IGNORECASE
+    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_NUMBER_PART})+)\s+(.+)$", re.IGNORECASE
 )
 # A mark after the caption, or in place of it: "Table 1. Results (continued)". The
 # words also end plain titles, so a mark needs brackets or a separator before it,
@@ -99,11 +101,13 @@ _BACK_MATTER = re.compile(
     re.IGNORECASE,
 )
 _FIGURE_LABEL = r"(?:fig\.\s*|(?:fig|figure\.?|figura|그림)\s+)"
-_FIGURE_NUMBER = r"(?:\d+(?:[.-]\d+)*+|(?-i:[IVXLC]+))"
+_FIGURE_NUMBER = rf"(?:\d+(?:{_NUMBER_PART})*+|(?-i:[IVXLC]+))"
 # Require punctuation after the full number to end a wrapped reference.
 FIGURE_CAPTION = re.compile(rf"^{_FIGURE_LABEL}{_FIGURE_NUMBER}\s*[.:]", re.IGNORECASE)
 # At a page edge, protect spaced titles even without punctuation after the number.
-SPACED_FIGURE = re.compile(rf"^{_FIGURE_LABEL}\d+(?:[.-]\d+)+\s+\S", re.IGNORECASE)
+SPACED_FIGURE = re.compile(
+    rf"^{_FIGURE_LABEL}\d+(?:{_NUMBER_PART})+\s+\S", re.IGNORECASE
+)
 _JOINT_REFERENCE = re.compile(
     r"^(?:and|or|&|및|또는)\s+"
     rf"(?:{_FIGURE_LABEL}|figs\.\s*|(?:figs|figures\.?|tables?|표)\s+)"
