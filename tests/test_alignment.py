@@ -334,6 +334,19 @@ def test_find_term_violations_ignores_terms_inside_parenthetical_citations():
     ]
 
 
+def test_find_term_violations_matches_punctuation_at_term_edges():
+    terms = [
+        {"term": "C++", "translation": "시플러스플러스"},
+        {"term": ".NET", "translation": "닷넷"},
+    ]
+    source = ["p.1", "Use C++ and .NET.", "Try C++17 and ASP.NET."]
+
+    assert find_term_violations(source, ["p.1", "사용한다.", "시도한다."], terms) == [
+        "p.1 #1: C++ → 시플러스플러스 없음: Use C++ and .NET.",
+        "p.1 #1: .NET → 닷넷 없음: Use C++ and .NET.",
+    ]
+
+
 def test_find_term_violations_matches_plural_but_not_substrings():
     terms = [{"term": "model", "translation": "모델"}]
     source = ["p.1", "Two models.", "A modeling tool."]

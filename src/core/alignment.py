@@ -399,7 +399,7 @@ def find_term_violations(
     patterns = [
         (
             re.compile(
-                rf"\b{re.escape(entry['term'])}(?:s|es)?\b",
+                rf"(?<!\w){re.escape(entry['term'])}(?:s|es)?(?!\w)",
                 # All-caps acronyms (IT, US) would otherwise match common words.
                 0 if entry["term"].isupper() else re.IGNORECASE,
             ),
