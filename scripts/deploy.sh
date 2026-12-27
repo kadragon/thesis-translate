@@ -109,15 +109,17 @@ main() {
   docker compose build
 
   # A restart drops the running job, the in-memory queue, and outputs/.
-  local waited=0
+  local waited=0 delay
   while job_running; do
     if [ "$waited" -ge "$WAIT_SECONDS" ]; then
-      echo "번역 작업이 $((WAIT_SECONDS / 60))분 넘게 이어져 배포를 미룹니다." >&2
+      echo "번역 작업 대기 시간 ${WAIT_SECONDS}초가 지나 배포를 미룹니다." >&2
       exit 1
     fi
     echo "번역 작업이 진행 중이라 기다립니다 ($((waited / 60))분 경과)."
-    sleep "$POLL_SECONDS"
-    waited=$((waited + POLL_SECONDS))
+    delay=$((WAIT_SECONDS - waited))
+    if [ "$delay" -gt "$POLL_SECONDS" ]; then delay=$POLL_SECONDS; fi
+    sleep "$delay"
+    waited=$((waited + delay))
   done
 
   # Only one bot may poll the token: also remove the pre-Compose `docker run` container.

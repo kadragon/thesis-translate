@@ -39,6 +39,7 @@ case "$*" in
     touch "$state/removed"; exit 0 ;;
   "compose build")
     echo build >> "$state/calls"
+    [ -f "$state/busy_after_build" ] && touch "$state/busy"
     if [ -f "$state/overlap" ]; then
       rm "$state/overlap"
       # The timer fires while the manual build is still in progress.
@@ -165,6 +166,26 @@ def test_retries_same_commit_after_failed_build(server):
     result = _deploy(checkout, env)
 
     assert result.returncode == 0, result.stdout
+    assert _calls(state) == ["build", "build", "up"]
+
+
+def test_wait_uses_remaining_seconds_before_retrying_busy_bot(server):
+    checkout, state, env = server
+    (state / "running").touch()
+    (state / "busy_after_build").touch()
+    env["DEPLOY_WAIT_SECONDS"] = "65"
+    sleep = state.parent / "bin/sleep"
+    sleep.write_text('#!/bin/sh\necho "$1" >> "$FAKE_STATE/waits"\n', encoding="utf-8")
+    sleep.chmod(0o755)
+
+    assert _deploy(checkout, env).returncode != 0
+    assert (state / "waits").read_text(encoding="utf-8").split() == ["60", "5"]
+    assert _calls(state) == ["build"]
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+    (state / "busy_after_build").unlink()
+    (state / "busy").unlink()
+    assert _deploy(checkout, env).returncode == 0
     assert _calls(state) == ["build", "build", "up"]
 
 
