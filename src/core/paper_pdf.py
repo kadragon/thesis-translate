@@ -221,7 +221,11 @@ def aligned_table_caption(
     if _JOINT_REFERENCE.match(match[2]):
         return None
     translated = table_caption(translation)
-    return match if translated and translated[1] == match[1] else None
+    if translated and translated[1].replace("\u2013", "-") == match[1].replace(
+        "\u2013", "-"
+    ):
+        return match
+    return None
 
 
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:

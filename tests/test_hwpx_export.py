@@ -2114,6 +2114,34 @@ def test_compound_table_reference_in_prose(
     ]
 
 
+@pytest.mark.parametrize(
+    ("number", "translated"),
+    [("3\u20131", "3-1"), ("3-1", "3\u20131"), ("3\u20131", "3-2")],
+)
+def test_manual_table_dashes(
+    inputs: tuple[Path, Path, Path], number: str, translated: str
+) -> None:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        f"Learning Again\nTable {number} Descriptive statistics\n", encoding="utf-8"
+    )
+    korean.write_text(f"다시 배우기\n표 {translated} 기술 통계\n", encoding="utf-8")
+    tables = pdf.with_name("tables.json")
+    tables.write_text(json.dumps({number: {"rows": [["A", "B"]]}}), encoding="utf-8")
+
+    result = main(["hwpx", str(pdf), str(source), str(korean), "--tables", str(tables)])
+    if translated == "3-2":
+        assert result == 1
+        return
+    assert result == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert [_text(p) for p in section.findall("{*}p")][-2:] == [
+        f"표 {number}. 기술 통계",
+        "AB",
+    ]
+
+
 @pytest.mark.parametrize("grid", [True, False])
 def test_wrapped_compound_caption(tmp_path: Path, grid: bool) -> None:
     pdf = tmp_path / "paper.pdf"
