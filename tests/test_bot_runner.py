@@ -424,6 +424,26 @@ def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):
     assert "표 3" in last
 
 
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [(0, "HWPX 파일이 없습니다"), (-9, "종료 코드 -9")],
+)
+def test_unusable_export_sends_verified_text_and_reason(tmp_path, code, reason):
+    ko = _write_outputs(tmp_path)
+
+    def export(argv, _kwargs):
+        if code:
+            Path(argv[argv.index("-o") + 1]).write_bytes(b"partial")
+        return subprocess.CompletedProcess(argv, code, stdout="", stderr="")
+
+    runner, notifier = _runner(tmp_path, FakeRun(_claude_ok(), _verify(0), export))
+
+    runner(JOB)
+
+    assert notifier.documents == [(OWNER, ko, "Lacy 2022.pdf 번역본")]
+    assert reason in notifier.messages[-1][1]
+
+
 @pytest.mark.parametrize("stage", ["verify", "hwpx"])
 def test_bot_cli_preserves_diagnostic_lines(tmp_path, stage):
     job = dataclasses.replace(JOB, stem="paper" * 30)
