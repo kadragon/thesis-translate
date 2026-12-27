@@ -328,6 +328,27 @@ def test_find_term_violations_reports_missing_korean_term():
     ]
 
 
+def test_find_term_violations_keeps_survey_year_prose():
+    terms = [{"term": "adult learners", "translation": "성인 학습자"}]
+    source = [
+        "p.1",
+        "Participants (adult learners surveyed in 2022) responded.",
+        "See the report (Council for Adult Learners, 2022).",
+        "See the report (Council for Adult Learners 2022).",
+    ]
+    translation = [
+        "p.1",
+        "참가자(2022년 조사)가 응답했다.",
+        "보고서 참조.",
+        "보고서 참조.",
+    ]
+
+    assert find_term_violations(source, translation, terms) == [
+        "p.1 #1: adult learners → 성인 학습자 없음: "
+        "Participants (adult learners surveyed in 2022) responded."
+    ]
+
+
 def test_find_term_violations_ignores_terms_inside_parenthetical_citations():
     terms = [{"term": "lifelong learning", "translation": "평생학습"}]
     source = [

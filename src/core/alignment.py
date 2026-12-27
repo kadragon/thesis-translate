@@ -385,9 +385,12 @@ def find_term_shadows(paths: list[Path]) -> list[TermShadow]:
     return shadows
 
 
-# A parenthetical citation such as "(UNESCO Institute for Lifelong Learning, 2022)"
-# names an author or body, which stays in its original language.
-_CITATION = re.compile(r"\([^()]*\b(?:19|20)\d{2}[a-z]?\b[^()]*\)")
+# Look for an author-year separator or a name immediately before the year.
+# A year in prose such as "surveyed in 2022" does not identify a citation.
+_CITATION = re.compile(
+    r"\([^()]*(?:,\s*|(?:\b[A-Z]\w*|\bet al\.|\])\s+)"
+    r"(?:19|20)\d{2}[a-z]?\b[^()]*\)"
+)
 
 
 def find_term_violations(
@@ -410,12 +413,12 @@ def find_term_violations(
         patterns.append((re.compile(left + re.escape(term) + right, flags), entry))
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
+        prose = _CITATION.sub(" ", src)
         found.extend(
             f"{label} #{index}: {entry['term']} → {entry['translation']} 없음: "
             f"{src[:60]}"
             for pattern, entry in patterns
-            if pattern.search(_CITATION.sub(" ", src))
-            and entry["translation"] not in dst
+            if pattern.search(prose) and entry["translation"] not in dst
         )
     return found
 
