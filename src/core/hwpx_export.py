@@ -662,7 +662,7 @@ _BIBLIOGRAPHY_ENTRY = re.compile(
     r"^(?:(?:\[\d+\]|\d+\.)\s+(?:[A-Z]\.\s+\S|"
     r"[A-Z][\w'-]+\s+[A-Z]{1,3}(?:,\s+[A-Z][\w'-]+\s+[A-Z]{1,3})*\.\s+\S.*\b\d{4}\b)"
     r"|[^,]{1,80},\s+[A-Z]\."
-    r"|[^.]{1,150}(?:\.\s+)?\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
+    r"|(?P<author>[^.]{1,150})(?:\.\s+)?\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
 )
 
 
@@ -685,8 +685,16 @@ def _bibliography_section(
         if entries:
             if text_key(source) in entries:
                 return True
-        elif _BIBLIOGRAPHY_ENTRY.match(source):
-            return True
+        elif match := _BIBLIOGRAPHY_ENTRY.match(source):
+            # A bare author-year prefix must look like a name, not a sentence
+            # such as "This agrees with Smith (2020). It held."
+            author = match["author"]
+            if not author or all(
+                not word[0].islower()
+                or word in {"and", "of", "the", "de", "van", "von"}
+                for word in author.split()
+            ):
+                return True
     return False
 
 

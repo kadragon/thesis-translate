@@ -452,6 +452,7 @@ def test_bibliography_subheadings_keep_original_entries(
     "entry",
     [
         "World Health Organization. (2020). Health report.",
+        "Smith and Lee (2020). Working together.",
         "1. Smith J, Lee K. A title. Nature. 2020;1:2-3.",
     ],
 )
@@ -467,6 +468,30 @@ def test_fallback_entry(inputs: tuple[Path, Path, Path], entry: str) -> None:
     _, section = _parts(korean.with_suffix(".hwpx"))
     assert _text(section).count(entry) == 1
     assert "문헌 번역" not in _text(section)
+
+
+def test_cited_analysis(inputs: tuple[Path, Path, Path]) -> None:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        "Learning Again\nReferences\n## Further analysis\nThe effect persisted.\n"
+        "This agrees with Smith (2020). It held.\nEnd.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n## 추가 분석\n효과가 지속됐다.\n"
+        "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.\n끝.\n",
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert [_text(p) for p in section.findall("{*}p")][-4:] == [
+        "추가 분석",
+        "효과가 지속됐다.",
+        "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.",
+        "끝.",
+    ]
 
 
 def test_numbered_entry_under_nested_heading_without_pdf_entries(
