@@ -873,7 +873,13 @@ def test_keeps_original_references_before_translated_table_and_figure_captions(
 
 
 @pytest.mark.parametrize(
-    ("label", "number"), [("Figure 3-1", "3-1"), ("Figure 3.1", "3.1"), ("Fig.1", "1")]
+    ("label", "number"),
+    [
+        ("Figure 3-1", "3-1"),
+        ("Figure 3\u20131", "3\u20131"),
+        ("Figure 3.1", "3.1"),
+        ("Fig.1", "1"),
+    ],
 )
 def test_figure_after_references(tmp_path: Path, label: str, number: str) -> None:
     pdf = tmp_path / "paper.pdf"
@@ -992,7 +998,8 @@ def _pages_pdf(path: Path, *streams: str, structure: tuple[str, ...] = ()) -> No
         f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
     ]
-    for index, stream in enumerate(streams):
+    for index, content in enumerate(streams):
+        stream = content.replace("\u2013", r"\261")  # Helvetica StandardEncoding
         elements += [
             b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] "
             b"/Resources << /Font << /F1 3 0 R >> >> "
@@ -1960,6 +1967,7 @@ def test_running_text_with_a_page_number_is_not_a_reference(tmp_path: Path):
     [
         ("1.1", ". 2 groups", ". 2개 집단"),
         ("1-2", ". 2 groups", ". 2개 집단"),
+        ("1\u20132", ". 2 groups", ". 2개 집단"),
         ("2.3.4", ". 2 groups", ". 2개 집단"),
         ("3.1", " Descriptive statistics", " 기술 통계"),
     ],
