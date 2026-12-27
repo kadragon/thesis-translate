@@ -154,6 +154,21 @@ def _calls(state: Path) -> list[str]:
     return calls.read_text(encoding="utf-8").split() if calls.exists() else []
 
 
+def test_hook_child_does_not_hold_deployment_lock(server):
+    checkout, state, env = server
+    hook = checkout / ".git/hooks/post-merge"
+    hook.write_text(
+        "#!/bin/sh\nsleep 4 </dev/null >/dev/null 2>&1 &\n", encoding="utf-8"
+    )
+    hook.chmod(0o755)
+
+    assert _deploy(checkout, env).returncode == 0
+    subprocess.run(
+        ["bash", checkout / "scripts/deploy.sh"], env=env, check=True, timeout=10
+    )
+    assert _calls(state) == ["build", "up", "build", "up"]
+
+
 def test_timer_during_manual_build_does_not_start_a_second_swap(server):
     checkout, state, env = server
     (state / "overlap").touch()

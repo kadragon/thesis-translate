@@ -73,6 +73,13 @@ main() {
     exit "$status"
   }
 
+  # Keep the lock in this shell only. Hooks and other descendants may
+  # outlive the deploy, so run the entire locked section with fd 9 closed.
+  deploy "$auto" 9<&-
+}
+
+deploy() {
+  local auto=$1
   # Never deploy over local changes or from another branch.
   test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
   test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }
