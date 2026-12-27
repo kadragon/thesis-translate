@@ -21,6 +21,7 @@ from src.core.paper_pdf import (
     table_caption,
     text_key,
 )
+from src.utils.text_file import write_text_atomic
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
@@ -446,5 +447,4 @@ def build_blocks(
 def write_blocks(blocks: list[str], output_path: str, *, force: bool = False) -> None:
     """Write indented blocks, refusing to replace an existing file unless forced."""
     text = "".join(f"{_INDENT}{block}\n\n" for block in blocks)
-    with Path(output_path).open("w" if force else "x", encoding="utf-8") as output:
-        output.write(text)
+    write_text_atomic(Path(output_path), text, replace=force)

@@ -1,6 +1,7 @@
 """Tests for the thesis-translate CLI."""
 
 import logging
+import os
 import subprocess
 import sys
 from unittest.mock import patch
@@ -118,6 +119,27 @@ def test_extract_overwrites_with_force(tmp_path):
     assert out.read_text(encoding="utf-8") == "  p.1\n\n  Body.\n\n"
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_extract_leaves_no_partial_output_on_short_write(tmp_path, force):
+    out = tmp_path / "paper_en.txt"
+    command = ["extract", "paper.pdf", "-o", str(out)]
+    if force:
+        out.write_text("cleaned by hand", encoding="utf-8")
+        command.append("--force")
+
+    _expect_short_write(command)
+
+    if force:
+        assert out.read_text(encoding="utf-8") == "cleaned by hand"
+    else:
+        assert not out.exists()
+
+    body = "Results. " * 80
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value=body):
+        assert main(command) == 0
+    assert out.read_text(encoding="utf-8") == f"  p.1\n\n  {body.strip()}\n\n"
+
+
 def test_extract_returns_error_when_extraction_fails(tmp_path):
     out = tmp_path / "in.txt"
     with patch(
@@ -158,6 +180,20 @@ def test_verify_fails_for_misaligned_files(tmp_path):
     dst = tmp_path / "dst.txt"
     src.write_text("  p.1\n\n  A.\n\n  B.\n\n", encoding="utf-8")
     dst.write_text("  p.1\n\n  가.\n\n", encoding="utf-8")
+
+    assert main(["verify", str(src), str(dst)]) == 1
+
+
+@pytest.mark.parametrize(
+    "translation",
+    ["p.2\n가.\np.1\n나.", "p.1\n가.\n나.\np.2"],
+    ids=["reordered-pages", "paragraph-on-wrong-page"],
+)
+def test_verify_rejects_misalignment_with_matching_totals(tmp_path, translation):
+    src = tmp_path / "paper_en.txt"
+    dst = tmp_path / "paper_ko.txt"
+    src.write_text("p.1\nA.\np.2\nB.", encoding="utf-8")
+    dst.write_text(translation, encoding="utf-8")
 
     assert main(["verify", str(src), str(dst)]) == 1
 
@@ -305,31 +341,75 @@ def test_format_indents_output_file(tmp_path):
     assert dst.read_text(encoding="utf-8") == "  p.1\n\n  가.\n"
 
 
-def test_format_preserves_translation_on_short_write(tmp_path):
-    dst = tmp_path / "paper_ko.txt"
-    original = "번역한 문단입니다.\n" * 100
+@pytest.mark.parametrize(
+    "command",
+    [["format"], ["polish", "--commas"], ["extract", "paper.pdf", "--force", "-o"]],
+)
+def test_write_requires_writable_directory(tmp_path, caplog, command):
+    dst = tmp_path / "paper.txt"
+    original = "보고하고, 검토한다.\n"
     dst.write_text(original, encoding="utf-8")
+    mode = tmp_path.stat().st_mode
+    try:
+        tmp_path.chmod(0o555)
+        if os.access(tmp_path, os.W_OK):
+            pytest.skip("requires directory permissions to be enforced")
+        with (
+            patch("src.main.configure_logging"),
+            patch("src.core.pdf_extractor.extract_pdf_text", return_value="Results."),
+        ):
+            assert main([*command, str(dst)]) == 1
+    finally:
+        tmp_path.chmod(mode)
+
+    assert "권한" in caplog.text
+    assert dst.read_text(encoding="utf-8") == original
+
+
+def _expect_short_write(command):
     # Only the child has a file size limit. Buffered output fails on flush.
     script = """
 import errno
 import resource
 import sys
+from unittest.mock import patch
 from src.main import main
 
 resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
 try:
-    main(["format", sys.argv[1]])
+    body = "Results. " * 80
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value=body):
+        main(sys.argv[1:])
 except OSError as exc:
     sys.exit(exc.errno != errno.EFBIG)
 sys.exit(1)
 """
     result = subprocess.run(
-        [sys.executable, "-B", "-c", script, str(dst)], capture_output=True, check=False
+        [sys.executable, "-B", "-c", script, *command],
+        capture_output=True,
+        check=False,
     )
 
     assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.parametrize(
+    ("command", "expected_line"),
+    [
+        (["format"], "  번역하고, 검토합니다.\n"),
+        (["polish", "--commas"], "번역하고 검토합니다.\n"),
+    ],
+)
+def test_preserves_translation_on_short_write(tmp_path, command, expected_line):
+    dst = tmp_path / "paper_ko.txt"
+    original = "번역하고, 검토합니다.\n" * 100
+    dst.write_text(original, encoding="utf-8")
+    _expect_short_write([*command, str(dst)])
     assert dst.read_text(encoding="utf-8") == original
     assert list(tmp_path.iterdir()) == [dst]
+
+    assert main([*command, str(dst)]) == 0
+    assert dst.read_text(encoding="utf-8") == expected_line * 100
 
 
 def test_extract_reports_pdftotext_failure_without_traceback(tmp_path):

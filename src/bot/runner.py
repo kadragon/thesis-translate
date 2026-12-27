@@ -553,8 +553,11 @@ class ClaudeRunner:
             export = self._run_cli(place, args, timeout=EXPORT_TIMEOUT_SECONDS)
         except (subprocess.TimeoutExpired, OSError) as exc:
             return f"hwpx를 실행하지 못했습니다: {exc}"
-        if export.returncode != 0 or not output.is_file():
-            return (export.stdout or "") + (export.stderr or "")
+        if export.returncode != 0:
+            detail = (export.stdout or "") + (export.stderr or "")
+            return detail.strip() or f"hwpx 종료 코드 {export.returncode}"
+        if not output.is_file():
+            return "변환한 HWPX 파일이 없습니다."
         return output
 
     def _deliver(

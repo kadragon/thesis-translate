@@ -2,12 +2,9 @@
 
 import io
 import logging
-import os
-import shutil
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
-from src.utils.text_file import read_text
+from src.utils.text_file import read_text, write_text_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -47,15 +44,5 @@ class OutputFormatter:
                 # Keep already indented lines as-is
                 new_lines.append(line)
 
-        # Follow a symlink as open("w") did, without truncating its target on error.
-        target = output_path.resolve(strict=True)
-        if not os.access(target, os.W_OK):
-            raise PermissionError(target)
-        with TemporaryDirectory(dir=target.parent) as directory:
-            scratch = Path(directory) / target.name
-            with scratch.open("w", encoding="utf-8") as f:
-                f.writelines(new_lines)
-            shutil.copymode(target, scratch)
-            scratch.replace(target)
-
+        write_text_atomic(output_path, "".join(new_lines), replace=True)
         logger.info("Output formatting completed for %s", file_path)

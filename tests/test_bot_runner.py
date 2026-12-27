@@ -247,9 +247,12 @@ def test_child_env_is_an_allowlist_without_bot_or_other_secrets(tmp_path):
     }
 
 
-def test_claude_error_result_is_reported(tmp_path):
-    payload = {"type": "result", "is_error": True, "result": "스캔본입니다."}
-    run = FakeRun(subprocess.CompletedProcess([], 1, stdout=json.dumps(payload)))
+@pytest.mark.parametrize(("code", "is_error"), [(1, True), (0, True), (1, False)])
+def test_claude_error_result_is_reported(tmp_path, code, is_error):
+    _write_outputs(tmp_path)
+    payload = {"type": "result", "is_error": is_error, "result": "스캔본입니다."}
+    result = subprocess.CompletedProcess([], code, stdout=json.dumps(payload))
+    run = FakeRun(result, _verify(0), _hwpx())
     runner, notifier = _runner(tmp_path, run)
 
     runner(JOB)
@@ -409,6 +412,17 @@ def test_failed_verify_sends_no_document(tmp_path):
     assert "p.3: 문단 수 4 != 5" in last
 
 
+def test_interrupted_verify_does_not_release_the_translation(tmp_path):
+    _write_outputs(tmp_path)
+    run = FakeRun(_claude_ok(), _verify(-signal.SIGKILL), _hwpx())
+    runner, notifier = _runner(tmp_path, run)
+
+    runner(JOB)
+
+    assert notifier.documents == []
+    assert "검증" in notifier.messages[-1][1]
+
+
 def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):
     ko = _write_outputs(tmp_path)
     # A file from an earlier run must not pass for this job's export.
@@ -422,6 +436,26 @@ def test_failed_hwpx_export_sends_the_txt_and_says_why(tmp_path):
     last = notifier.messages[-1][1]
     assert "HWPX" in last
     assert "표 3" in last
+
+
+@pytest.mark.parametrize(
+    ("code", "reason"),
+    [(0, "HWPX 파일이 없습니다"), (-9, "종료 코드 -9")],
+)
+def test_unusable_export_sends_verified_text_and_reason(tmp_path, code, reason):
+    ko = _write_outputs(tmp_path)
+
+    def export(argv, _kwargs):
+        if code:
+            Path(argv[argv.index("-o") + 1]).write_bytes(b"partial")
+        return subprocess.CompletedProcess(argv, code, stdout="", stderr="")
+
+    runner, notifier = _runner(tmp_path, FakeRun(_claude_ok(), _verify(0), export))
+
+    runner(JOB)
+
+    assert notifier.documents == [(OWNER, ko, "Lacy 2022.pdf 번역본")]
+    assert reason in notifier.messages[-1][1]
 
 
 @pytest.mark.parametrize("stage", ["verify", "hwpx"])
