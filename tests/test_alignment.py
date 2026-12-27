@@ -127,6 +127,8 @@ def test_find_number_mismatches_ignores_spelled_out_numbers_written_as_digits():
         ("Rose 5%.", "5퍼센트포인트 올랐다.", ["5% → 5퍼센트포인트"]),
         ("Rose 5 percent.", "6%p 올랐다.", []),
         ("Rose 5 percentage points.", "5만큼 올랐다.", []),
+        ("5 percent and 5 percentage points.", "5%", []),
+        ("5 percent.", "5% and 5%p", []),
         ("5 percent and 5 percentage points.", "5%p 및 5%.", []),
         (
             "5 percent and 5 percentage points.",
