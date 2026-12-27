@@ -148,6 +148,26 @@ def test_extract_reports_destination_when_hard_links_denied(tmp_path, caplog):
     assert not out.exists()
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux /dev/stdout")
+def test_forced_extract_to_stdout_pipe():
+    script = """
+from unittest.mock import patch
+from src.main import main
+
+with (
+    patch("src.main.configure_logging"),
+    patch("src.main.extract_blocks", return_value=["p.1", "Example"]),
+):
+    raise SystemExit(main(["extract", "paper.pdf", "--force", "-o", "/dev/stdout"]))
+"""
+    result = subprocess.run(
+        [sys.executable, "-c", script], capture_output=True, check=False, timeout=10
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == b"  p.1\n\n  Example\n\n"
+
+
 def test_extract_overwrites_with_force(tmp_path):
     out = tmp_path / "in.txt"
     out.write_text("old", encoding="utf-8")

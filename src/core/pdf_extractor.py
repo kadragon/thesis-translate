@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import re
+import stat
 import statistics
 import subprocess
 import xml.etree.ElementTree as ET
@@ -447,4 +449,13 @@ def build_blocks(
 def write_blocks(blocks: list[str], output_path: str, *, force: bool = False) -> None:
     """Write indented blocks, refusing to replace an existing file unless forced."""
     text = "".join(f"{_INDENT}{block}\n\n" for block in blocks)
-    write_text_atomic(Path(output_path), text, replace=force)
+    output = Path(output_path)
+    if force and output.is_fifo():
+        # /dev/stdout can point to a pipe with no resolvable filesystem path.
+        # Open without creating or truncating, then check the actual descriptor.
+        with os.fdopen(os.open(output, os.O_WRONLY), "w", encoding="utf-8") as pipe:
+            if not stat.S_ISFIFO(os.fstat(pipe.fileno()).st_mode):
+                raise PermissionError(output)
+            pipe.write(text)
+        return
+    write_text_atomic(output, text, replace=force)
