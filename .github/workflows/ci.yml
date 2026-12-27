@@ -24,7 +24,11 @@ jobs:
         run: uv run ruff check .
       - name: Check formatting with Ruff
         run: uv run ruff format --check .
-      - name: Type check with Mypy
-        run: uv run mypy .
-      - name: Run tests
-        run: uv run pytest
+      - name: Type check with Mypy and run tests
+        run: |
+          uv run mypy . &
+          mypy_pid=$!
+          status=0
+          uv run pytest || status=$?
+          wait "$mypy_pid" || status=$?
+          exit "$status"
