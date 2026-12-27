@@ -21,16 +21,45 @@ bot_running() {
   [ -n "$container" ]
 }
 
+legacy_running_id() {
+  docker ps -q --filter 'name=^/thesis-bot$' --filter status=running
+}
+
+legacy_jobs() {
+  # Before /jobs, the bot ran as PID 1 and spawned Claude and the verifier
+  # directly. Inspect parent IDs only, never command lines or environments.
+  docker exec "$1" sh -c '
+    if [ -e /jobs ]; then exec ls -A /jobs; fi
+    [ -r /proc/1/status ] || exit 1
+    for status in /proc/[0-9]*/status; do
+      while read -r key value; do
+        case "$key" in
+          State:) case "$value" in Z*) continue 2 ;; esac ;;
+          PPid:)
+            if [ "$value" = 1 ]; then echo busy; exit 0; fi
+            continue 2 ;;
+        esac
+      done < "$status"
+      # The process may have exited since glob expansion. An existing
+      # status without a readable state or parent is a failed probe.
+      [ ! -e "$status" ] || exit 1
+    done
+  '
+}
+
 job_running() {
   # The bot gives each running job /jobs/<id> and removes it when the job ends;
   # queued jobs start right after, so an empty /jobs means an idle bot.
   # Compose cannot see the pre-Compose container we also remove below.
   local legacy jobs
-  legacy=$(docker ps -q --filter 'name=^/thesis-bot$' --filter status=running) || exit 1
+  legacy=$(legacy_running_id) || exit 1
   if [ -n "$legacy" ]; then
-    # The earliest images predate isolated jobs and have no /jobs.
-    jobs=$(docker exec "$legacy" sh -c '[ ! -e /jobs ] || ls -A /jobs') || exit 1
-    if [ -n "$jobs" ]; then return 0; fi
+    if jobs=$(legacy_jobs "$legacy"); then
+      if [ -n "$jobs" ]; then return 0; fi
+    else
+      legacy=$(legacy_running_id) || exit 1
+      [ -z "$legacy" ] || exit 1
+    fi
   fi
 
   bot_running || return 1
@@ -65,6 +94,13 @@ main() {
     exit "$status"
   }
 
+  # Keep the lock in this shell only. Hooks and other descendants may
+  # outlive the deploy, so run the entire locked section with fd 9 closed.
+  deploy "$auto" 9<&-
+}
+
+deploy() {
+  local auto=$1
   # Never deploy over local changes or from another branch.
   test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
   test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }
