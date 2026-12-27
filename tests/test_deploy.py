@@ -11,6 +11,17 @@ import pytest
 
 SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "deploy.sh"
 
+
+def _supports_flock() -> bool:
+    if not shutil.which("flock"):
+        return False
+    version = subprocess.run(["flock", "--version"], capture_output=True, check=False)
+    return b"util-linux" in version.stdout
+
+
+HAS_FLOCK = _supports_flock()
+requires_flock = pytest.mark.skipif(not HAS_FLOCK, reason="requires util-linux flock")
+
 FAKE_DOCKER = """#!/usr/bin/env bash
 state="$FAKE_STATE"
 if [[ "$2" = ps || "$2" = exec ]]; then
@@ -30,14 +41,31 @@ case "$*" in
   "ps -q --filter name=^/thesis-bot$ --filter status=running")
     [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
   "exec legacy-id "*)
+    if [ -f "$state/legacy_crash" ]; then
+      rm "$state/legacy"
+      exit 1
+    fi
     [ -f "$state/legacy_probe_error" ] && exit 1
     shift 2
     cd "$state" || exit 1
-    [ -f no_jobs_dir ] || mkdir -p jobs
-    if [ -f busy ]; then touch jobs/job-id; else rm -f jobs/job-id; fi
+    if [ -f no_jobs_dir ]; then
+      jobs_dir=missing
+      echo 'PPid: 0' > proc/1/status
+      if [ -f busy ]; then
+        echo 'State: S (sleeping)' > proc/42/status
+      else
+        echo 'State: Z (zombie)' > proc/42/status
+      fi
+      echo 'PPid: 1' >> proc/42/status
+    else
+      jobs_dir=jobs
+      if [ -f busy ]; then touch jobs/job-id; else rm -f jobs/job-id; fi
+    fi
     # Run the actual probe against this fake container's filesystem.
+    proc=/proc
+    set -- "${@//$proc/proc}"
     path=/jobs
-    exec "${@//$path/jobs}" ;;
+    exec "${@//$path/$jobs_dir}" ;;
   "ps -aq --filter name=^/thesis-bot$")
     [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
   "rm -f thesis-bot"|"rm -f legacy-id")
@@ -126,8 +154,13 @@ def server(tmp_path: Path) -> tuple[Path, Path, dict[str, str]]:
     bin_dir = tmp_path / "bin"
     state = tmp_path / "state"
     bin_dir.mkdir()
-    state.mkdir()
-    for name, body in (("docker", FAKE_DOCKER), ("gh", FAKE_GH)):
+    (state / "jobs").mkdir(parents=True)
+    (state / "proc/1").mkdir(parents=True)
+    (state / "proc/42").mkdir()
+    tools = {"docker": FAKE_DOCKER, "gh": FAKE_GH}
+    if not HAS_FLOCK:
+        tools["flock"] = "#!/bin/sh\nexit 0\n"
+    for name, body in tools.items():
         tool = bin_dir / name
         tool.write_text(body, encoding="utf-8")
         tool.chmod(0o755)
@@ -150,6 +183,23 @@ def _calls(state: Path) -> list[str]:
     return calls.read_text(encoding="utf-8").split() if calls.exists() else []
 
 
+@requires_flock
+def test_hook_child_does_not_hold_deployment_lock(server):
+    checkout, state, env = server
+    hook = checkout / ".git/hooks/post-merge"
+    hook.write_text(
+        "#!/bin/sh\nsleep 4 </dev/null >/dev/null 2>&1 &\n", encoding="utf-8"
+    )
+    hook.chmod(0o755)
+
+    assert _deploy(checkout, env).returncode == 0
+    subprocess.run(
+        ["bash", checkout / "scripts/deploy.sh"], env=env, check=True, timeout=10
+    )
+    assert _calls(state) == ["build", "up", "build", "up"]
+
+
+@requires_flock
 def test_timer_during_manual_build_does_not_start_a_second_swap(server):
     checkout, state, env = server
     (state / "overlap").touch()
@@ -285,6 +335,54 @@ def test_legacy_bot_must_be_idle_before_removal(server, condition):
     assert _calls(state) == ["build", "up"]
 
 
+@pytest.mark.parametrize("busy", [False, True])
+def test_legacy_crash_still_checks_compose(server, busy):
+    checkout, state, env = server
+    for marker in ("legacy", "legacy_crash", "running"):
+        (state / marker).touch()
+    if busy:
+        (state / "busy").touch()
+
+    assert _deploy(checkout, env).returncode == 0
+    assert _calls(state) == ([] if busy else ["build", "up"])
+
+
+@pytest.mark.parametrize("marker", ["busy", "busy_after_build"])
+def test_legacy_image_without_job_isolation_protects_active_work(server, marker):
+    checkout, state, env = server
+    for flag in ("legacy", "no_jobs_dir", marker):
+        (state / flag).touch()
+    env["DEPLOY_WAIT_SECONDS"] = "0"
+
+    result = _deploy(checkout, env)
+
+    assert result.returncode == (0 if marker == "busy" else 1)
+    assert _calls(state) == ([] if marker == "busy" else ["build"])
+    assert not (state / "removed").exists()
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+
+@pytest.mark.parametrize("vanished", [True, False])
+def test_legacy_status_disappears_or_is_unreadable(server, vanished):
+    checkout, state, env = server
+    for flag in ("legacy", "no_jobs_dir", "busy"):
+        (state / flag).touch()
+    # PID 2 sorts before the busy child. Both entries match the shell glob.
+    status = state / "proc/2/status"
+    status.parent.mkdir()
+    if vanished:
+        status.symlink_to("gone")
+    else:
+        # Reading a directory fails even when the test runs as root.
+        status.mkdir()
+
+    result = _deploy(checkout, env)
+
+    assert result.returncode == (0 if vanished else 1), result.stderr
+    assert _calls(state) == []
+    assert not (state / "removed").exists()
+
+
 def test_legacy_image_without_job_isolation_can_be_replaced(server):
     checkout, state, env = server
     (state / "legacy").touch()
@@ -364,3 +462,15 @@ def test_bot_build_excludes_paper_exports(tmp_path: Path) -> None:
     )
     assert (result / "main.py").is_file()
     assert not [name for name in artifacts if (result / name).exists()]
+
+
+def test_auto_deploy_reports_lock_tool_failure_before_updating(server):
+    checkout, state, env = server
+    previous = _git(checkout, "rev-parse", "HEAD")
+    flock = state.parent / "bin/flock"
+    flock.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+    flock.chmod(0o755)
+
+    assert _deploy(checkout, env).returncode == 127  # noqa: PLR2004
+    assert _git(checkout, "rev-parse", "HEAD") == previous
+    assert _calls(state) == []

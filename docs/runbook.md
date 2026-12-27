@@ -67,6 +67,11 @@ and deliberately sets no `init` (see below). Every redeploy recreates the contai
 discards anything a job wrote, since outputs live only in the container (they reach the
 user via Telegram; `docker compose cp thesis-bot:/app/outputs/<stem>/ .` first if needed).
 
+Install util-linux `flock` on the deployment host. Both manual and timer runs lock the
+checkout directory through the revision write. If another run holds the lock, the
+timer exits 0 and a manual run exits 75. Other lock errors stop either run before
+the checkout changes.
+
 Deployment is pull-based: a user systemd timer on the bot's server
 (`deploy/thesis-deploy.timer`, every 5 min) runs `scripts/deploy.sh --auto`. No
 self-hosted runner: this repo is public, and a fork PR could point a workflow at one. An
@@ -82,13 +87,18 @@ or crash-looping bot is redeployed on every run; to keep it down, stop the timer
 `scripts/deploy.sh` by hand to deploy `origin/main` at once (no CI check). Either way it
 refuses to run off `main`, with local changes, or without `.env`. It fast-forwards `main`
 and checks that `HEAD` matches the fetched target before building.
-Auto mode checks for jobs using the updated Compose file before building. A failed
-status query stops the swap unless a new query confirms the bot stopped. The script
-builds the image while the old bot keeps serving; then waits while `/jobs` in the
-container is non-empty (a job is running; queued jobs follow at once) — polling every
-minute, failing after `DEPLOY_WAIT_SECONDS` (default 5 h) — and only then removes the
-pre-Compose `thesis-bot` container if present (only one bot may poll a token) and
-recreates the service. A job that arrives in the seconds between the last check and the
+Auto mode checks for jobs using the updated Compose file before building. Both modes
+check again after building, before replacing either bot. A failed probe stops the
+swap unless a fresh query confirms the container stopped. The script checks both
+the Compose service and a legacy `docker run` container named `thesis-bot`. A nonempty
+`/jobs` means a job is running. For legacy images without `/jobs`, a live child of PID 1
+also counts as busy. This check cannot see a queued job or work between subprocesses.
+
+The old bot keeps serving during the build. While busy, the script polls every minute
+or for the remaining wait time, whichever is shorter. It exits with an error after
+`DEPLOY_WAIT_SECONDS` of sleeps (default 5 h). Once idle, it removes the legacy
+container if present before starting Compose. A failed removal stops the deploy
+so two bots cannot poll the same token. A job that arrives in the seconds between the last check and the
 swap is still lost. Check `journalctl --user -u thesis-deploy -n 50` and
 `docker compose logs --tail=100 thesis-bot` after a deploy.
 

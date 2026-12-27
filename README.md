@@ -22,7 +22,7 @@ uv sync
 cp glossary.json.example glossary.json   # 공통 용어집을 처음 만들 때만 실행
 ```
 
-용어집 형식은 `[{"term": "...", "translation": "..."}]`입니다. 공통 용어집 경로는 환경 변수 `THESIS_TRANSLATE_GLOSSARY`로 바꿀 수 있습니다.
+용어집 형식은 `[{"term": "...", "translation": "..."}]`입니다. CLI는 원어와 번역어 양끝의 공백을 무시합니다. 공백을 빼고 빈 항목이 있으면 파일명과 항목 번호를 알려 줍니다. 공통 용어집 경로는 환경 변수 `THESIS_TRANSLATE_GLOSSARY`로 바꿀 수 있습니다.
 
 ## 사용법
 

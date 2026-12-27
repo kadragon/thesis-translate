@@ -373,3 +373,33 @@ def test_update_can_repair_a_blank_translation(gpath):
     _reply("/update model → 모델", Glossary(gpath))
 
     assert _read(gpath) == [{"term": "model", "translation": "모델"}]
+
+
+def test_update_repairs_padded_legacy_term_without_rewriting_metadata(gpath):
+    entry = {"term": " model ", "translation": "", "note": "legacy"}
+    _write(gpath, [entry])
+
+    _reply("/update Model → 모형", Glossary(gpath))
+
+    assert _read(gpath) == [{**entry, "translation": "모형"}]
+
+
+def test_long_update_reply_keeps_the_full_new_translation(gpath):
+    old = "가" * 3000
+    new = "나" * 3000
+    _write(gpath, [{"term": "model", "translation": old}])
+
+    replies = handle_glossary_messages(f"/update model → {new}", Glossary(gpath))
+
+    assert replies is not None
+    assert all(len(message) <= MAX_MESSAGE_CHARS for message in replies)
+    assert "".join(replies).endswith(f"model: {old} → {new}")
+
+
+def test_update_can_still_repair_an_exact_key_after_a_padded_entry(gpath):
+    first = {"term": " model ", "translation": "모형"}
+    _write(gpath, [first, {"term": "model", "translation": ""}])
+
+    _reply("/update model → 모델", Glossary(gpath))
+
+    assert _read(gpath) == [first, {"term": "model", "translation": "모델"}]

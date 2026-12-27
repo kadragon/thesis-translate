@@ -542,3 +542,15 @@ def test_find_figure_ref_mismatches_ignores_lowercase_word_after_table():
     translation = ["p.1", "토목 기술자가 쓰는 표."]
 
     assert find_figure_ref_mismatches(source, translation) == []
+
+
+def test_padded_glossary_entry_has_one_translation_across_files(tmp_path):
+    glossary = tmp_path / "glossary.json"
+    glossary.write_text('[{"term":" model ","translation":" 모형 "}]', encoding="utf-8")
+    paper = tmp_path / "paper_terms.json"
+    paper.write_text('[{"term":"Model","translation":"모델"}]', encoding="utf-8")
+
+    terms = load_terms([glossary, paper])
+    assert find_term_violations(["p.1", "Model."], ["p.1", "모형."], terms) == []
+    assert terms == [{"term": "model", "translation": "모형"}]
+    assert [s["kind"] for s in find_term_shadows([glossary, paper])] == ["conflict"]

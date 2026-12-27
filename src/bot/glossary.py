@@ -135,9 +135,9 @@ class Glossary:
             raise GlossaryWriteError(restored=restored) from exc
 
     @staticmethod
-    def _find(entries: list[Entry], term: str) -> Entry | None:
-        key = term.casefold()
-        return next((e for e in entries if e["term"].casefold() == key), None)
+    def _matches(entries: list[Entry], term: str) -> list[Entry]:
+        key = term.strip().casefold()
+        return [e for e in entries if e["term"].strip().casefold() == key]
 
     def add(self, pairs: list[Pair]) -> tuple[list[Pair], list[Pair]]:
         """Append new terms; return ``(added, skipped)`` with existing values."""
@@ -149,8 +149,8 @@ class Glossary:
         added: list[Pair] = []
         skipped: list[Pair] = []
         for term, translation in pairs:
-            existing = self._find(entries, term)
-            if existing:
+            if matches := self._matches(entries, term):
+                existing = matches[0]
                 skipped.append((existing["term"], existing["translation"]))
                 continue
             entries.append({"term": term, "translation": translation})
@@ -171,10 +171,14 @@ class Glossary:
         changed: list[tuple[str, str, str]] = []
         missing: list[str] = []
         for term, translation in pairs:
-            entry = self._find(entries, term)
-            if entry is None:
+            # Every blank blocks verification, even in a shadowed entry.
+            matches = self._matches(entries, term)
+            if not matches:
                 missing.append(term)
                 continue
+            entry = next(
+                (e for e in matches if not e["translation"].strip()), matches[0]
+            )
             changed.append((entry["term"], entry["translation"], translation))
             entry["translation"] = translation
         if changed:
@@ -191,10 +195,11 @@ class Glossary:
         removed: list[Pair] = []
         missing: list[str] = []
         for term in terms:
-            match = self._find(entries, term)
-            if match is None:
+            matches = self._matches(entries, term)
+            if not matches:
                 missing.append(term)
                 continue
+            match = matches[0]
             entries.remove(match)
             removed.append((match["term"], match["translation"]))
         if removed:
@@ -214,15 +219,18 @@ def chunk_messages(lines: list[str]) -> list[str]:
     """Join lines into messages of at most ``MAX_MESSAGE_CHARS`` each."""
     chunks: list[str] = []
     current: str | None = None
-    for raw in lines:
-        line = raw[:MAX_MESSAGE_CHARS]
-        if current is None:
-            current = line
-        elif len(current) + 1 + len(line) > MAX_MESSAGE_CHARS:
+    for line in lines:
+        if current is not None:
+            if len(current) + 1 + len(line) <= MAX_MESSAGE_CHARS:
+                current = f"{current}\n{line}"
+                continue
             chunks.append(current)
-            current = line
-        else:
-            current = f"{current}\n{line}"
+        # Keep ordinary lines together. Split a single oversized entry only.
+        start = 0
+        while len(line) - start > MAX_MESSAGE_CHARS:
+            chunks.append(line[start : start + MAX_MESSAGE_CHARS])
+            start += MAX_MESSAGE_CHARS
+        current = line[start:]
     if current is not None:
         chunks.append(current)
     return [c for c in chunks if c.strip()]
