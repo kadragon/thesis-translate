@@ -189,6 +189,19 @@ def test_collect_skips_symlinked_outputs(tmp_path):
     assert not (out / "Lacy 2022_ko.txt").exists()
 
 
+def test_collect_skips_directory_and_keeps_later_outputs(tmp_path):
+    iso, _ = _isolation(tmp_path)
+    job = _job(tmp_path, stem="sample")
+    space = iso.prepare(job)
+    (space.work / "sample_review.md").mkdir()
+    (space.work / "sample_tables_ko.json").write_bytes(b"{}")
+
+    out = iso.collect(space, job.stem)
+
+    assert not (out / "sample_review.md").exists()
+    assert (out / "sample_tables_ko.json").read_bytes() == b"{}"
+
+
 def test_collect_skips_fifos(tmp_path):
     iso, _ = _isolation(tmp_path)
     space = iso.prepare(_job(tmp_path))

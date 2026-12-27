@@ -253,8 +253,8 @@ def _copy_regular(work_fd: int, name: str, dest_fd: int) -> None:
     except OSError as exc:
         logger.warning("산출물 %s을(를) 건너뜁니다: %s", name, exc)
         return
-    with os.fdopen(src_fd, "rb") as src:
-        info = os.fstat(src.fileno())
+    try:
+        info = os.fstat(src_fd)
         if not stat.S_ISREG(info.st_mode) or info.st_size > MAX_OUTPUT_BYTES:
             logger.warning(
                 "산출물 %s이(가) 일반 파일이 아니거나 너무 커서 건너뜁니다.", name
@@ -270,9 +270,14 @@ def _copy_regular(work_fd: int, name: str, dest_fd: int) -> None:
         except OSError as exc:
             logger.warning("산출물 %s을(를) outputs에 쓸 수 없습니다: %s", name, exc)
             return
-        with os.fdopen(out_fd, "wb") as out:
+        with (
+            os.fdopen(out_fd, "wb") as out,
+            os.fdopen(src_fd, "rb", closefd=False) as src,
+        ):
             os.fchmod(out.fileno(), 0o644)
             shutil.copyfileobj(src, out, _COPY_CHUNK)
+    finally:
+        os.close(src_fd)
 
 
 def _remove(path: Path) -> None:
