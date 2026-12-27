@@ -656,46 +656,28 @@ def _reference_blocks(
         yield entry, entry, "reference"
 
 
-# Without PDF entries, look for an author and initials or an author-year
-# reference. A list number or a narrative citation alone can start ordinary prose.
+# Undotted initials alone also match "Vitamin D." or "Study II.".
+# Require the Vancouver year and volume in that case.
 _BIBLIOGRAPHY_ENTRY = re.compile(
     r"^(?:(?:\[\d+\]|\d+\.)\s+(?:[A-Z]\.\s+\S|"
-    r"[A-Z][\w'-]+\s+[A-Z]{1,3}(?:,\s+[A-Z][\w'-]+\s+[A-Z]{1,3})*\.\s+\S.*\b\d{4}\b)"
-    r"|[^,]{1,80},\s+[A-Z]\."
-    r"|(?P<author>[^.]{1,150})(?:\.\s+)?\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
+    r"[A-Z][\w'-]+\s+[A-Z]{1,3}(?:,\s+[A-Z][\w'-]+\s+[A-Z]{1,3})*\.\s+\S.*\b\d{4};\s*\d+)"
+    r"|[^,]{1,80},\s+[A-Z]\.)"
 )
+_AUTHOR_YEAR = re.compile(r"^[^.]{1,150}(\.)?\s+\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S")
 
 
-def _bibliography_section(
-    blocks: list[tuple[str, str]], start: int, level: int, entries: set[str]
-) -> bool:
-    """Look past nested headings and introductory notes within this section."""
-    seen_text = False
-    for i in range(start + 1, len(blocks)):
-        source = blocks[i][0]
-        if PAGE_MARKER.fullmatch(source):
-            continue
-        if follows_references(source):
-            break
-        if heading := _NUMBERED_MARKUP.match(source):
-            if seen_text and len(heading[1]) <= level:
-                break
-            continue
-        seen_text = True
-        if entries:
-            if text_key(source) in entries:
-                return True
-        elif match := _BIBLIOGRAPHY_ENTRY.match(source):
-            # A bare author-year prefix must look like a name, not a sentence
-            # such as "This agrees with Smith (2020). It held."
-            author = match["author"]
-            if not author or all(
-                not word[0].islower()
-                or word in {"and", "of", "the", "de", "van", "von"}
-                for word in author.split()
-            ):
-                return True
-    return False
+def _fallback_entry(source: str, heading: str) -> bool:
+    if _BIBLIOGRAPHY_ENTRY.match(source):
+        return True
+    if not (match := _AUTHOR_YEAR.match(source)):
+        return False
+    # An unpunctuated name before a year can also be a narrative citation.
+    # Require a list heading instead of guessing which words belong to a name.
+    return bool(
+        match[1]
+        or is_reference_heading(heading)
+        or re.search(r"\bsources[.:]?$", heading, re.IGNORECASE)
+    )
 
 
 def _place_references(
@@ -703,24 +685,26 @@ def _place_references(
 ) -> Iterator[tuple[str, str, str]]:
     start = _reference_start(blocks)
     entries = {text_key(entry) for entry in references} if start is not None else set()
-    check_sections = in_references = False
+    heading = ""
     for index, (source, text) in enumerate(blocks):
         if index == start:
-            check_sections = in_references = True
+            heading = source
             yield from _reference_blocks("References", references)
             continue
-        # A note can occupy its own section before the list resumes. Only a
-        # definite boundary such as an appendix ends the search for sections.
         if follows_references(source):
-            check_sections = in_references = False
-        elif check_sections and (heading := _NUMBERED_MARKUP.match(source)):
-            in_references = _bibliography_section(
-                blocks, index, len(heading[1]), entries
-            )
-        if not in_references or PAGE_MARKER.fullmatch(source):
-            yield source, text, ""
-        elif not references:
-            yield source, source, "reference"
+            heading = ""
+        if heading and _NUMBERED_MARKUP.match(source):
+            heading = source
+        elif heading and not PAGE_MARKER.fullmatch(source):
+            if entries:
+                # The initial PDF list may span multiple aligned blocks. After
+                # a subheading, suppress only entries already emitted above.
+                if is_reference_heading(heading) or text_key(source) in entries:
+                    continue
+            elif _fallback_entry(source, heading):
+                yield source, source, "reference"
+                continue
+        yield source, text, ""
     if start is None and references:
         # An appended bibliography has no source page of its own.
         yield from _reference_blocks("", references)

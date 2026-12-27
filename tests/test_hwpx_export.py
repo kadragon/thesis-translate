@@ -452,6 +452,9 @@ def test_bibliography_subheadings_keep_original_entries(
     "entry",
     [
         "World Health Organization. (2020). Health report.",
+        "Centers for Disease Control and Prevention (2020). Health report.",
+        "van der Berg and Smith (2020). Work.",
+        "García y Pérez (2020). Work.",
         "Smith and Lee (2020). Working together.",
         "1. Smith J, Lee K. A title. Nature. 2020;1:2-3.",
     ],
@@ -470,26 +473,108 @@ def test_fallback_entry(inputs: tuple[Path, Path, Path], entry: str) -> None:
     assert "문헌 번역" not in _text(section)
 
 
-def test_cited_analysis(inputs: tuple[Path, Path, Path]) -> None:
+@pytest.mark.parametrize("pdf_entries", [True, False])
+@pytest.mark.parametrize("nested", [True, False])
+def test_resumed_entry_keeps_surrounding_prose(
+    inputs: tuple[Path, Path, Path], *, pdf_entries: bool, nested: bool
+) -> None:
     pdf, source, korean = inputs
-    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    entry = "Smith, J. (2020). A."
+    stream = _caption(50, 100, "Learning Again")
+    if pdf_entries:
+        stream += _caption(50, 150, "References") + _caption(50, 180, _escape(entry))
+    _one_page_pdf(pdf, stream)
+    assert read_paper_pdf(pdf).references == ([entry] if pdf_entries else [])
     source.write_text(
-        "Learning Again\nReferences\n## Further analysis\nThe effect persisted.\n"
-        "This agrees with Smith (2020). It held.\nEnd.\n",
+        "Learning Again\nReferences\n## About\nNote.\n## Further\nProse.\n"
+        + ("### Key source\n" if nested else "")
+        + f"{entry}\nMore prose.\n",
         encoding="utf-8",
     )
     korean.write_text(
-        "다시 배우기\n참고문헌\n## 추가 분석\n효과가 지속됐다.\n"
-        "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.\n끝.\n",
+        "다시 배우기\n참고문헌\n## 안내\n설명.\n## 추가 분석\n본문.\n"
+        + ("### 주요 출처\n" if nested else "")
+        + "문헌 번역\n이어지는 본문.\n",
         encoding="utf-8",
     )
 
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
-    assert [_text(p) for p in section.findall("{*}p")][-4:] == [
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "추가 분석" in texts
+    assert "본문." in texts
+    assert "이어지는 본문." in texts
+    assert texts.count(entry) == 1
+    assert "문헌 번역" not in texts
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "1. Vitamin D. How often did you take it in 2019?",
+        "2. Study II. Participants were recruited in 2019.",
+    ],
+)
+def test_numbered_prose_with_year(inputs: tuple[Path, Path, Path], prose: str) -> None:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        f"Learning Again\nReferences\n## Survey\nRead this.\n{prose}\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n## 설문\n안내문.\n번역된 항목.\n", encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert [_text(p) for p in section.findall("{*}p")][-3:] == [
+        "설문",
+        "안내문.",
+        "번역된 항목.",
+    ]
+
+
+def test_split_pdf_entry(inputs: tuple[Path, Path, Path]) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "Learning Again\nReferences\nExample, J. (2020). Learning to learn.\n"
+        "Example Press.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n제목 번역\n출판사 번역\n", encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert _text(section).count("Example Press.") == 1
+    assert "제목 번역" not in _text(section)
+    assert "출판사 번역" not in _text(section)
+
+
+def test_cited_analysis(inputs: tuple[Path, Path, Path]) -> None:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        "Learning Again\nReferences\n## Further analysis\nThe effect persisted.\n"
+        "This agrees with Smith (2020). It held.\n"
+        "We saw Smith (2020). It held.\nEnd.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n## 추가 분석\n효과가 지속됐다.\n"
+        "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.\n후속 인용문.\n끝.\n",
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert [_text(p) for p in section.findall("{*}p")][-5:] == [
         "추가 분석",
         "효과가 지속됐다.",
         "Smith(2020)와 일치하는 결과다. 효과가 유지됐다.",
+        "후속 인용문.",
         "끝.",
     ]
 
