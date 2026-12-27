@@ -106,6 +106,10 @@ def _extract(args: argparse.Namespace) -> int:
     except FileExistsError:
         logger.error(_OUTPUT_EXISTS, output)  # noqa: TRY400
         return 1
+    except (PermissionError, FileNotFoundError) as exc:
+        # Staging errors may identify a temporary file instead of the output.
+        exc.filename = output
+        raise
     logger.info("%d개 블록을 %s에 저장했습니다.", len(blocks), output)
     return 0
 
