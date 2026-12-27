@@ -843,3 +843,22 @@ def test_forced_extract_does_not_skip_a_missing_directory(tmp_path):
 
     assert original.read_text(encoding="utf-8") == "hand edited"
     assert code == 1
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_extract_resolves_parent_after_directory_symlink(tmp_path, force):
+    real = tmp_path / "real"
+    (real / "child").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real / "child", target_is_directory=True)
+    output = link / ".." / "paper_en.txt"
+    command = ["extract", "paper.pdf", "-o", str(output)]
+    if force:
+        (real / output.name).write_text("old", encoding="utf-8")
+        command.append("--force")
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        assert main(command) == 0
+
+    assert (real / output.name).read_text(encoding="utf-8") == "  p.1\n\n  New.\n\n"
+    assert not (tmp_path / output.name).exists()

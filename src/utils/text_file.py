@@ -21,9 +21,11 @@ def read_text(path: Path) -> str:
 
 def write_text_atomic(path: Path, text: str, *, replace: bool) -> None:
     """Publish complete UTF-8 text without overwriting a concurrent create."""
-    # Follow symlinks for in-place edits, but never for exclusive creation.
-    # Resolving a missing/../ component can silently select a different file.
-    target = path.resolve() if replace and path.is_symlink() else path
+    # Resolve directory links before tempfile normalizes "..", and reject
+    # missing components instead of silently skipping over them.
+    target = path.parent.resolve(strict=True) / path.name
+    if replace and target.is_symlink():
+        target = target.resolve()
     with TemporaryDirectory(dir=target.parent) as directory:
         scratch = Path(directory) / target.name
         scratch.write_text(text, encoding="utf-8")
