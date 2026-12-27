@@ -1,6 +1,7 @@
 """Tests for the thesis-translate CLI."""
 
 import logging
+import os
 import subprocess
 import sys
 from unittest.mock import patch
@@ -338,6 +339,31 @@ def test_format_indents_output_file(tmp_path):
 
     assert main(["format", str(dst)]) == 0
     assert dst.read_text(encoding="utf-8") == "  p.1\n\n  가.\n"
+
+
+@pytest.mark.parametrize(
+    "command",
+    [["format"], ["polish", "--commas"], ["extract", "paper.pdf", "--force", "-o"]],
+)
+def test_write_requires_writable_directory(tmp_path, caplog, command):
+    dst = tmp_path / "paper.txt"
+    original = "보고하고, 검토한다.\n"
+    dst.write_text(original, encoding="utf-8")
+    mode = tmp_path.stat().st_mode
+    try:
+        tmp_path.chmod(0o555)
+        if os.access(tmp_path, os.W_OK):
+            pytest.skip("requires directory permissions to be enforced")
+        with (
+            patch("src.main.configure_logging"),
+            patch("src.core.pdf_extractor.extract_pdf_text", return_value="Results."),
+        ):
+            assert main([*command, str(dst)]) == 1
+    finally:
+        tmp_path.chmod(mode)
+
+    assert "권한" in caplog.text
+    assert dst.read_text(encoding="utf-8") == original
 
 
 def _expect_short_write(command):

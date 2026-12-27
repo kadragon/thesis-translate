@@ -323,6 +323,9 @@ def main(argv: list[str] | None = None) -> int:
     except FileNotFoundError as exc:
         logger.error("파일을 찾을 수 없습니다: %s", exc.filename or exc)  # noqa: TRY400
         return 1
+    except PermissionError as exc:
+        logger.error("파일 또는 폴더 접근 권한이 없습니다: %s", exc.filename or exc)  # noqa: TRY400
+        return 1
     except NotUtf8Error as exc:
         logger.error("%s", exc)  # noqa: TRY400
         return 1
