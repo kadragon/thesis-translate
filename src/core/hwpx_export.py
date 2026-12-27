@@ -56,8 +56,8 @@ _URL = re.compile(r"https?://[^\s<>]+", re.IGNORECASE)
 def _source_term(forms: dict[str, str], source: str) -> str:
     folded = source.casefold()
     for form, term in forms.items():
-        # Match acronyms and their plurals as in verify: US vs us, ITs vs its.
-        sensitive = term.isupper()
+        # Keep US/us and ITs/its distinct, but allow names such as Covid-19.
+        sensitive = term.isupper() and not any(char.isdigit() for char in term)
         word = form if sensitive else form.casefold()
         if re.search(
             rf"(?<!\w){re.escape(word)}(?!\w)", source if sensitive else folded

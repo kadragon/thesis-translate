@@ -610,6 +610,25 @@ def test_supplied_acronym(
     assert later in texts
 
 
+def test_mixed_case_name_gloss(inputs: tuple[Path, Path, Path]) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "Learning Again\nThe Covid-19 pandemic\nCOVID-19 spread.\n", encoding="utf-8"
+    )
+    korean.write_text(
+        "다시 배우기\n코로나19 대유행\n코로나19가 확산됐다.\n", encoding="utf-8"
+    )
+    source.with_name("paper_terms.json").write_text(
+        '[{"term":"COVID-19","translation":"코로나19"}]', encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "코로나19(COVID-19) 대유행" in texts
+    assert "코로나19가 확산됐다." in texts
+
+
 def test_pronoun_does_not_consume_acronym_gloss(
     inputs: tuple[Path, Path, Path],
 ) -> None:
