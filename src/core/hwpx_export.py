@@ -659,8 +659,10 @@ def _reference_blocks(
 # Without PDF entries, look for an author and initials or an author-year
 # reference. A list number or a narrative citation alone can start ordinary prose.
 _BIBLIOGRAPHY_ENTRY = re.compile(
-    r"^(?:(?:\[\d+\]|\d+\.)\s+[A-Z]\.\s+\S|[^,]{1,80},\s+[A-Z]\.|"
-    r"[^.]{1,150}\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
+    r"^(?:(?:\[\d+\]|\d+\.)\s+(?:[A-Z]\.\s+\S|"
+    r"[A-Z][\w'-]+\s+[A-Z]{1,3}(?:,\s+[A-Z][\w'-]+\s+[A-Z]{1,3})*\.\s+\S.*\b\d{4}\b)"
+    r"|[^,]{1,80},\s+[A-Z]\."
+    r"|[^.]{1,150}(?:\.\s+)?\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
 )
 
 

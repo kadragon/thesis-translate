@@ -448,6 +448,27 @@ def test_bibliography_subheadings_keep_original_entries(
     assert "추가 분석." in texts
 
 
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "World Health Organization. (2020). Health report.",
+        "1. Smith J, Lee K. A title. Nature. 2020;1:2-3.",
+    ],
+)
+def test_fallback_entry(inputs: tuple[Path, Path, Path], entry: str) -> None:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        f"Learning Again\nReferences\n## Sources\n{entry}\n", encoding="utf-8"
+    )
+    korean.write_text("다시 배우기\n참고문헌\n## 자료\n문헌 번역\n", encoding="utf-8")
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    assert _text(section).count(entry) == 1
+    assert "문헌 번역" not in _text(section)
+
+
 def test_numbered_entry_under_nested_heading_without_pdf_entries(
     inputs: tuple[Path, Path, Path],
 ) -> None:
