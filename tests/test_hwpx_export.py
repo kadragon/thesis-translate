@@ -457,6 +457,7 @@ def test_bibliography_subheadings_keep_original_entries(
         "García y Pérez (2020). Work.",
         "Smith and Lee (2020). Working together.",
         "1. Smith J, Lee K. A title. Nature. 2020;1:2-3.",
+        "2. Lee K. A title. Nature. 2020;1(2):3-4.",
     ],
 )
 def test_fallback_entry(inputs: tuple[Path, Path, Path], entry: str) -> None:
@@ -513,6 +514,7 @@ def test_resumed_entry_keeps_surrounding_prose(
     [
         "1. Vitamin D. How often did you take it in 2019?",
         "2. Study II. Participants were recruited in 2019.",
+        "2. Study II. Participants were recruited in 2019; 45 completed it.",
     ],
 )
 def test_numbered_prose_with_year(inputs: tuple[Path, Path, Path], prose: str) -> None:
@@ -533,6 +535,63 @@ def test_numbered_prose_with_year(inputs: tuple[Path, Path, Path], prose: str) -
         "안내문.",
         "번역된 항목.",
     ]
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "The sample was drawn from Smith (2020). It covers 40 schools.",
+        "In the second condition, A. Smith rated each item.",
+        "Later, A. Smith rated each item.",
+    ],
+)
+def test_data_sources_keeps_prose(inputs: tuple[Path, Path, Path], prose: str) -> None:
+    pdf, source, korean = inputs
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again"))
+    source.write_text(
+        f"Learning Again\nReferences\n## Data sources\n{prose}\n", encoding="utf-8"
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n## 자료 출처\n번역된 본문.\n", encoding="utf-8"
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[-2:] == ["자료 출처", "번역된 본문."]
+    assert prose not in texts
+
+
+@pytest.mark.parametrize("page", ["", "p.453\n"])
+def test_split_entry_after_subheading(
+    inputs: tuple[Path, Path, Path], page: str
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "Learning Again\nReferences\n## Books\n"
+        "Example, J. (2020).\nLearning to learn.\nA different publisher.\n"
+        f"Example, J. (2020).\nLearning to learn.\n{page}Example Press.\n"
+        "Further discussion.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n## 도서\n"
+        "다른 저자\n다른 제목\n다른 출판사\n"
+        f"저자 번역\n제목 번역\n{page}출판사 번역\n추가 논의.\n",
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts.count("Example, J. (2020). Learning to learn. Example Press.") == 1
+    start = texts.index("도서")
+    assert texts[start : texts.index("추가 논의.")] == [
+        "도서",
+        "다른 저자",
+        "다른 제목",
+        "다른 출판사",
+    ] + (["[p.453]"] if page else [])
 
 
 def test_split_pdf_entry(inputs: tuple[Path, Path, Path]) -> None:

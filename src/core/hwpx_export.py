@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from dataclasses import dataclass, replace
 from itertools import chain
 from math import ceil
@@ -657,17 +658,17 @@ def _reference_blocks(
 
 
 # Undotted initials alone also match "Vitamin D." or "Study II.".
-# Require the Vancouver year and volume in that case.
-_BIBLIOGRAPHY_ENTRY = re.compile(
-    r"^(?:(?:\[\d+\]|\d+\.)\s+(?:[A-Z]\.\s+\S|"
-    r"[A-Z][\w'-]+\s+[A-Z]{1,3}(?:,\s+[A-Z][\w'-]+\s+[A-Z]{1,3})*\.\s+\S.*\b\d{4};\s*\d+)"
-    r"|[^,]{1,80},\s+[A-Z]\.)"
+# Require a Vancouver volume followed by an issue or page delimiter.
+_NUMBERED_ENTRY = re.compile(
+    r"^(?:\[\d+\]|\d+\.)\s+(?:[A-Z]\.\s+\S|[^\W\d_][\w'-]*,\s+[A-Z]\.|"
+    r"[A-Z][\w'-]+\s+[A-Z]{1,3}(?:,\s+[A-Z][\w'-]+\s+[A-Z]{1,3})*\.\s+\S"
+    r".*\b\d{4};\s*\d+[:(])"
 )
 _AUTHOR_YEAR = re.compile(r"^[^.]{1,150}(\.)?\s+\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S")
 
 
 def _fallback_entry(source: str, heading: str) -> bool:
-    if _BIBLIOGRAPHY_ENTRY.match(source):
+    if _NUMBERED_ENTRY.match(source):
         return True
     if not (match := _AUTHOR_YEAR.match(source)):
         return False
@@ -676,15 +677,44 @@ def _fallback_entry(source: str, heading: str) -> bool:
     return bool(
         match[1]
         or is_reference_heading(heading)
-        or re.search(r"\bsources[.:]?$", heading, re.IGNORECASE)
+        or re.fullmatch(
+            r"(?:(?:primary|secondary|key|other)\s+)?sources[.:]?",
+            _NUMBERED_MARKUP.sub("", heading),
+            re.IGNORECASE,
+        )
     )
+
+
+def _pdf_entry_end(
+    blocks: list[tuple[str, str]], start: int, entries: list[str]
+) -> int:
+    """Return the exclusive end of a complete PDF entry, or start on a partial match."""
+    key = ""
+    for index in range(start, len(blocks)):
+        source = blocks[index][0]
+        if PAGE_MARKER.fullmatch(source):
+            continue
+        if _NUMBERED_MARKUP.match(source) or follows_references(source):
+            break
+        part = text_key(source)
+        if not part:
+            break
+        key += part
+        # The first sorted entry at or after the key must share its prefix.
+        pos = bisect_left(entries, key)
+        if pos == len(entries) or not entries[pos].startswith(key):
+            break
+        if entries[pos] == key:
+            return index + 1
+    return start
 
 
 def _place_references(
     blocks: list[tuple[str, str]], references: list[str]
 ) -> Iterator[tuple[str, str, str]]:
     start = _reference_start(blocks)
-    entries = {text_key(entry) for entry in references} if start is not None else set()
+    entries = sorted(map(text_key, references)) if start is not None else []
+    matched_until = 0
     heading = ""
     for index, (source, text) in enumerate(blocks):
         if index == start:
@@ -697,9 +727,11 @@ def _place_references(
             heading = source
         elif heading and not PAGE_MARKER.fullmatch(source):
             if entries:
-                # The initial PDF list may span multiple aligned blocks. After
-                # a subheading, suppress only entries already emitted above.
-                if is_reference_heading(heading) or text_key(source) in entries:
+                if is_reference_heading(heading):
+                    continue
+                if index >= matched_until:
+                    matched_until = _pdf_entry_end(blocks, index, entries)
+                if index < matched_until:
                     continue
             elif _fallback_entry(source, heading):
                 yield source, source, "reference"
