@@ -378,6 +378,28 @@ def test_reference_boundaries_preserve_toc_and_translated_appendix(
     assert "예시 번역" not in text
 
 
+def test_explicit_heading_ends_aligned_references(
+    inputs: tuple[Path, Path, Path],
+) -> None:
+    pdf, source, korean = inputs
+    source.write_text(
+        "Learning Again\nReferences\nExample, J. (2020). Learning to learn.\n"
+        "p.453\n## Additional analyses\nThe effect persisted.\n",
+        encoding="utf-8",
+    )
+    korean.write_text(
+        "다시 배우기\n참고문헌\n예시 번역\np.453\n## 추가 분석\n효과가 지속됐다.\n",
+        encoding="utf-8",
+    )
+
+    assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
+    _, section = _parts(korean.with_suffix(".hwpx"))
+    texts = [_text(p) for p in section.findall("{*}p")]
+    start = texts.index("[p.453]")
+    assert texts[start : start + 3] == ["[p.453]", "추가 분석", "효과가 지속됐다."]
+    assert "예시 번역" not in texts
+
+
 def test_flat_content_and_table_source_are_not_document_headings_or_citations(
     inputs: tuple[Path, Path, Path],
 ) -> None:

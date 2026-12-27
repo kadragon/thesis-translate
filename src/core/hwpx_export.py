@@ -666,7 +666,7 @@ def _place_references(
             in_references = True
             yield from _reference_blocks("References", references)
             continue
-        if follows_references(source):
+        if _NUMBERED_MARKUP.match(source) or follows_references(source):
             in_references = False
         if not in_references or PAGE_MARKER.fullmatch(source):
             yield source, text, ""
