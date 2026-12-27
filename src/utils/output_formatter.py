@@ -4,7 +4,7 @@ import io
 import logging
 from pathlib import Path
 
-from src.utils.text_file import read_text, replace_text
+from src.utils.text_file import read_text, write_text_atomic
 
 logger = logging.getLogger(__name__)
 
@@ -44,5 +44,5 @@ class OutputFormatter:
                 # Keep already indented lines as-is
                 new_lines.append(line)
 
-        replace_text(output_path, "".join(new_lines))
+        write_text_atomic(output_path, "".join(new_lines), replace=True)
         logger.info("Output formatting completed for %s", file_path)

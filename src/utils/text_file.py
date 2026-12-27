@@ -1,4 +1,4 @@
-"""Read text files, naming the file when its encoding is wrong."""
+"""Read and write UTF-8 text files."""
 
 import os
 import shutil
@@ -19,14 +19,18 @@ def read_text(path: Path) -> str:
         raise NotUtf8Error(msg) from exc
 
 
-def replace_text(path: Path, text: str) -> None:
-    """Replace a UTF-8 file only after writing the complete text."""
-    # Follow a symlink as open("w") did, without truncating its target on error.
-    target = path.resolve(strict=True)
-    if not os.access(target, os.W_OK):
-        raise PermissionError(target)
+def write_text_atomic(path: Path, text: str, *, replace: bool) -> None:
+    """Publish complete UTF-8 text without overwriting a concurrent create."""
+    # Follow symlinks for in-place edits, but never for exclusive creation.
+    target = path.resolve() if replace else path
     with TemporaryDirectory(dir=target.parent) as directory:
         scratch = Path(directory) / target.name
         scratch.write_text(text, encoding="utf-8")
-        shutil.copymode(target, scratch)
+        if not replace:
+            os.link(scratch, target)
+            return
+        if target.exists():
+            if not target.is_file() or not os.access(target, os.W_OK):
+                raise PermissionError(target)
+            shutil.copymode(target, scratch)
         scratch.replace(target)

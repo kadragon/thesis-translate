@@ -118,6 +118,27 @@ def test_extract_overwrites_with_force(tmp_path):
     assert out.read_text(encoding="utf-8") == "  p.1\n\n  Body.\n\n"
 
 
+@pytest.mark.parametrize("force", [False, True])
+def test_extract_leaves_no_partial_output_on_short_write(tmp_path, force):
+    out = tmp_path / "paper_en.txt"
+    command = ["extract", "paper.pdf", "-o", str(out)]
+    if force:
+        out.write_text("cleaned by hand", encoding="utf-8")
+        command.append("--force")
+
+    _expect_short_write(command)
+
+    if force:
+        assert out.read_text(encoding="utf-8") == "cleaned by hand"
+    else:
+        assert not out.exists()
+
+    body = "Results. " * 80
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value=body):
+        assert main(command) == 0
+    assert out.read_text(encoding="utf-8") == f"  p.1\n\n  {body.strip()}\n\n"
+
+
 def test_extract_returns_error_when_extraction_fails(tmp_path):
     out = tmp_path / "in.txt"
     with patch(
@@ -305,6 +326,33 @@ def test_format_indents_output_file(tmp_path):
     assert dst.read_text(encoding="utf-8") == "  p.1\n\n  가.\n"
 
 
+def _expect_short_write(command):
+    # Only the child has a file size limit. Buffered output fails on flush.
+    script = """
+import errno
+import resource
+import sys
+from unittest.mock import patch
+from src.main import main
+
+resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
+try:
+    body = "Results. " * 80
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value=body):
+        main(sys.argv[1:])
+except OSError as exc:
+    sys.exit(exc.errno != errno.EFBIG)
+sys.exit(1)
+"""
+    result = subprocess.run(
+        [sys.executable, "-B", "-c", script, *command],
+        capture_output=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+
+
 @pytest.mark.parametrize(
     ("command", "expected_line"),
     [
@@ -316,27 +364,7 @@ def test_preserves_translation_on_short_write(tmp_path, command, expected_line):
     dst = tmp_path / "paper_ko.txt"
     original = "번역하고, 검토합니다.\n" * 100
     dst.write_text(original, encoding="utf-8")
-    # Only the child has a file size limit. Buffered output fails on flush.
-    script = """
-import errno
-import resource
-import sys
-from src.main import main
-
-resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
-try:
-    main(sys.argv[1:])
-except OSError as exc:
-    sys.exit(exc.errno != errno.EFBIG)
-sys.exit(1)
-"""
-    result = subprocess.run(
-        [sys.executable, "-B", "-c", script, *command, str(dst)],
-        capture_output=True,
-        check=False,
-    )
-
-    assert result.returncode == 0, result.stderr
+    _expect_short_write([*command, str(dst)])
     assert dst.read_text(encoding="utf-8") == original
     assert list(tmp_path.iterdir()) == [dst]
 
