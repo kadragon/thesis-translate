@@ -27,6 +27,11 @@ case "$*" in
       exit 1
     fi
     [ -f "$state/busy" ] && echo job-id; exit 0 ;;
+  "ps -q --filter name=^/thesis-bot$ --filter status=running")
+    [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
+  "exec legacy-id ls -A /jobs")
+    [ -f "$state/legacy_probe_error" ] && exit 1
+    [ -f "$state/busy" ] && echo job-id; exit 0 ;;
   "rm -f thesis-bot") touch "$state/removed"; exit 0 ;;
   "compose build")
     echo build >> "$state/calls"
@@ -211,6 +216,24 @@ def test_rejects_local_commit_ahead_of_target(server):
     assert _git(checkout, "rev-parse", "HEAD") == local
     assert _calls(state) == []
     assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+
+@pytest.mark.parametrize("condition", ["busy", "legacy_probe_error"])
+def test_legacy_bot_must_be_idle_before_removal(server, condition):
+    checkout, state, env = server
+    (state / "legacy").touch()
+    (state / condition).touch()
+
+    result = _deploy(checkout, env)
+
+    assert not (state / "removed").exists()
+    assert _calls(state) == []
+    assert (result.returncode == 0) == (condition == "busy")
+
+    (state / condition).unlink()
+    assert _deploy(checkout, env).returncode == 0
+    assert (state / "removed").exists()
+    assert _calls(state) == ["build", "up"]
 
 
 def test_busy_bot_defers_auto_deploy(server):
