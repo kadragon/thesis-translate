@@ -365,3 +365,11 @@ def test_delete_strips_markdown_from_terms(gpath):
     _reply("/delete - **unlearning**", Glossary(gpath))
 
     assert _read(gpath) == []
+
+
+def test_update_can_repair_a_blank_translation(gpath):
+    _write(gpath, [{"term": "model", "translation": ""}])
+
+    _reply("/update model → 모델", Glossary(gpath))
+
+    assert _read(gpath) == [{"term": "model", "translation": "모델"}]

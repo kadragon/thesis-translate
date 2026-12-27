@@ -27,9 +27,30 @@ case "$*" in
       exit 1
     fi
     [ -f "$state/busy" ] && echo job-id; exit 0 ;;
-  "rm -f thesis-bot") touch "$state/removed"; exit 0 ;;
+  "ps -q --filter name=^/thesis-bot$ --filter status=running")
+    [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
+  "exec legacy-id "*)
+    [ -f "$state/legacy_probe_error" ] && exit 1
+    shift 2
+    cd "$state" || exit 1
+    [ -f no_jobs_dir ] || mkdir -p jobs
+    if [ -f busy ]; then touch jobs/job-id; else rm -f jobs/job-id; fi
+    # Run the actual probe against this fake container's filesystem.
+    path=/jobs
+    exec "${@//$path/jobs}" ;;
+  "ps -aq --filter name=^/thesis-bot$")
+    [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
+  "rm -f thesis-bot"|"rm -f legacy-id")
+    [ -f "$state/fail_remove" ] && exit 1
+    touch "$state/removed"; exit 0 ;;
   "compose build")
     echo build >> "$state/calls"
+    [ -f "$state/busy_after_build" ] && touch "$state/busy"
+    if [ -f "$state/overlap" ]; then
+      rm "$state/overlap"
+      # The timer fires while the manual build is still in progress.
+      bash scripts/deploy.sh --auto || exit 1
+    fi
     [ -f "$state/fail_build" ] && exit 1; exit 0 ;;
   "compose up -d --no-build")
     echo up >> "$state/calls"; touch "$state/running"; exit 0 ;;
@@ -129,6 +150,17 @@ def _calls(state: Path) -> list[str]:
     return calls.read_text(encoding="utf-8").split() if calls.exists() else []
 
 
+def test_timer_during_manual_build_does_not_start_a_second_swap(server):
+    checkout, state, env = server
+    (state / "overlap").touch()
+
+    subprocess.run(
+        ["bash", checkout / "scripts/deploy.sh"], env=env, check=True, timeout=10
+    )
+
+    assert _calls(state) == ["build", "up"]
+
+
 def test_retries_same_commit_after_failed_build(server):
     checkout, state, env = server
     (state / "fail_build").touch()
@@ -140,6 +172,26 @@ def test_retries_same_commit_after_failed_build(server):
     result = _deploy(checkout, env)
 
     assert result.returncode == 0, result.stdout
+    assert _calls(state) == ["build", "build", "up"]
+
+
+def test_wait_uses_remaining_seconds_before_retrying_busy_bot(server):
+    checkout, state, env = server
+    (state / "running").touch()
+    (state / "busy_after_build").touch()
+    env["DEPLOY_WAIT_SECONDS"] = "65"
+    sleep = state.parent / "bin/sleep"
+    sleep.write_text('#!/bin/sh\necho "$1" >> "$FAKE_STATE/waits"\n', encoding="utf-8")
+    sleep.chmod(0o755)
+
+    assert _deploy(checkout, env).returncode != 0
+    assert (state / "waits").read_text(encoding="utf-8").split() == ["60", "5"]
+    assert _calls(state) == ["build"]
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+    (state / "busy_after_build").unlink()
+    (state / "busy").unlink()
+    assert _deploy(checkout, env).returncode == 0
     assert _calls(state) == ["build", "build", "up"]
 
 
@@ -179,6 +231,24 @@ def test_failed_status_stops_deploy(server, probe):
     assert not (checkout / ".git/thesis-deployed-revision").exists()
 
 
+def test_failed_git_status_stops_before_updating_the_checkout(server):
+    checkout, state, env = server
+    previous = _git(checkout, "rev-parse", "HEAD")
+    git = state.parent / "bin/git"
+    git.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = status ]; then exit 128; fi\n'
+        'exec "$REAL_GIT" "$@"\n',
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    env["REAL_GIT"] = shutil.which("git")
+
+    assert _deploy(checkout, env).returncode != 0
+    assert _git(checkout, "rev-parse", "HEAD") == previous
+    assert _calls(state) == []
+
+
 def test_rejects_local_commit_ahead_of_target(server):
     checkout, state, env = server
     _git(checkout, "fetch", "origin")
@@ -195,6 +265,48 @@ def test_rejects_local_commit_ahead_of_target(server):
     assert _git(checkout, "rev-parse", "HEAD") == local
     assert _calls(state) == []
     assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+
+@pytest.mark.parametrize("condition", ["busy", "legacy_probe_error"])
+def test_legacy_bot_must_be_idle_before_removal(server, condition):
+    checkout, state, env = server
+    (state / "legacy").touch()
+    (state / condition).touch()
+
+    result = _deploy(checkout, env)
+
+    assert not (state / "removed").exists()
+    assert _calls(state) == []
+    assert (result.returncode == 0) == (condition == "busy")
+
+    (state / condition).unlink()
+    assert _deploy(checkout, env).returncode == 0
+    assert (state / "removed").exists()
+    assert _calls(state) == ["build", "up"]
+
+
+def test_legacy_image_without_job_isolation_can_be_replaced(server):
+    checkout, state, env = server
+    (state / "legacy").touch()
+    (state / "no_jobs_dir").touch()
+
+    assert _deploy(checkout, env).returncode == 0
+    assert (state / "removed").exists()
+    assert _calls(state) == ["build", "up"]
+
+
+def test_failed_legacy_removal_prevents_two_pollers_and_retries(server):
+    checkout, state, env = server
+    (state / "legacy").touch()
+    (state / "fail_remove").touch()
+
+    assert _deploy(checkout, env).returncode != 0
+    assert _calls(state) == ["build"]
+    assert not (checkout / ".git/thesis-deployed-revision").exists()
+
+    (state / "fail_remove").unlink()
+    assert _deploy(checkout, env).returncode == 0
+    assert _calls(state) == ["build", "build", "up"]
 
 
 def test_busy_bot_defers_auto_deploy(server):

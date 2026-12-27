@@ -24,8 +24,16 @@ bot_running() {
 job_running() {
   # The bot gives each running job /jobs/<id> and removes it when the job ends;
   # queued jobs start right after, so an empty /jobs means an idle bot.
+  # Compose cannot see the pre-Compose container we also remove below.
+  local legacy jobs
+  legacy=$(docker ps -q --filter 'name=^/thesis-bot$' --filter status=running) || exit 1
+  if [ -n "$legacy" ]; then
+    # The earliest images predate isolated jobs and have no /jobs.
+    jobs=$(docker exec "$legacy" sh -c '[ ! -e /jobs ] || ls -A /jobs') || exit 1
+    if [ -n "$jobs" ]; then return 0; fi
+  fi
+
   bot_running || return 1
-  local jobs
   if ! jobs=$(docker compose exec -T thesis-bot ls -A /jobs); then
     # A crash between ps and exec leaves no job to protect.
     bot_running || return 1
@@ -46,10 +54,23 @@ main() {
   local auto=false
   [ "${1:-}" = --auto ] && auto=true
 
+  # Serialize manual and timer runs through the revision write.
+  exec 9<.
+  flock -n -E 75 9 || {
+    local status=$?
+    if [ "$status" -eq 75 ]; then
+      echo "다른 배포가 진행 중입니다." >&2
+      if $auto; then exit 0; fi
+    fi
+    exit "$status"
+  }
+
   # Never deploy over local changes or from another branch.
   test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
   test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }
-  test -z "$(git status --porcelain)" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
+  local changes
+  changes=$(git status --porcelain)
+  test -z "$changes" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
 
   git fetch --quiet origin main
   local target deployed
@@ -89,19 +110,25 @@ main() {
   docker compose build
 
   # A restart drops the running job, the in-memory queue, and outputs/.
-  local waited=0
+  local waited=0 delay
   while job_running; do
     if [ "$waited" -ge "$WAIT_SECONDS" ]; then
-      echo "번역 작업이 $((WAIT_SECONDS / 60))분 넘게 이어져 배포를 미룹니다." >&2
+      echo "번역 작업 대기 시간 ${WAIT_SECONDS}초가 지나 배포를 미룹니다." >&2
       exit 1
     fi
     echo "번역 작업이 진행 중이라 기다립니다 ($((waited / 60))분 경과)."
-    sleep "$POLL_SECONDS"
-    waited=$((waited + POLL_SECONDS))
+    delay=$((WAIT_SECONDS - waited))
+    if [ "$delay" -gt "$POLL_SECONDS" ]; then delay=$POLL_SECONDS; fi
+    sleep "$delay"
+    waited=$((waited + delay))
   done
 
   # Only one bot may poll the token: also remove the pre-Compose `docker run` container.
-  docker rm -f thesis-bot 2>/dev/null || true
+  local legacy
+  legacy=$(docker ps -aq --filter 'name=^/thesis-bot$')
+  if [ -n "$legacy" ]; then
+    docker rm -f "$legacy"
+  fi
   docker compose up -d --no-build
   docker compose ps
   bot_running || { echo "봇 컨테이너가 실행되지 않았습니다." >&2; exit 1; }

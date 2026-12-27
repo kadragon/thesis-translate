@@ -243,6 +243,10 @@ def _doc(*pages):
     )
 
 
+def test_layout_returns_empty_string_for_empty_input():
+    assert layout_to_text("") == ""
+
+
 def test_layout_splits_indented_paragraphs_in_two_column_page():
     left = _block(
         _line(59, 300, 10, "First paragraph starts"),
