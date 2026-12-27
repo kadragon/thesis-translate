@@ -14,6 +14,7 @@ from hwpx import HwpxDocument
 from src.core.alignment import PAGE_MARKER
 from src.core.paper_pdf import (
     ABSTRACT,
+    REFERENCE_START,
     TABLE_NOTE,
     Bibliography,
     PaperTable,
@@ -666,8 +667,21 @@ def _place_references(
             in_references = True
             yield from _reference_blocks("References", references)
             continue
-        if _NUMBERED_MARKUP.match(source) or follows_references(source):
+        if follows_references(source):
             in_references = False
+        elif in_references and _NUMBERED_MARKUP.match(source):
+            # A bibliography can itself be divided into named sections.
+            following = next(
+                (
+                    blocks[i][0]
+                    for i in range(index + 1, len(blocks))
+                    if not PAGE_MARKER.fullmatch(blocks[i][0])
+                ),
+                "",
+            )
+            in_references = (
+                bool(REFERENCE_START.match(following)) or following in references
+            )
         if not in_references or PAGE_MARKER.fullmatch(source):
             yield source, text, ""
         elif not references:
