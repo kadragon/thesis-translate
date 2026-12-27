@@ -30,6 +30,10 @@ case "$*" in
   "ps -q --filter name=^/thesis-bot$ --filter status=running")
     [ -f "$state/legacy" ] && echo legacy-id; exit 0 ;;
   "exec legacy-id "*)
+    if [ -f "$state/legacy_crash" ]; then
+      rm "$state/legacy"
+      exit 1
+    fi
     [ -f "$state/legacy_probe_error" ] && exit 1
     shift 2
     cd "$state" || exit 1
@@ -283,6 +287,18 @@ def test_legacy_bot_must_be_idle_before_removal(server, condition):
     assert _deploy(checkout, env).returncode == 0
     assert (state / "removed").exists()
     assert _calls(state) == ["build", "up"]
+
+
+@pytest.mark.parametrize("busy", [False, True])
+def test_legacy_crash_still_checks_compose(server, busy):
+    checkout, state, env = server
+    for marker in ("legacy", "legacy_crash", "running"):
+        (state / marker).touch()
+    if busy:
+        (state / "busy").touch()
+
+    assert _deploy(checkout, env).returncode == 0
+    assert _calls(state) == ([] if busy else ["build", "up"])
 
 
 def test_legacy_image_without_job_isolation_can_be_replaced(server):

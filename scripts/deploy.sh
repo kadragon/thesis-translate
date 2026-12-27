@@ -21,16 +21,24 @@ bot_running() {
   [ -n "$container" ]
 }
 
+legacy_running_id() {
+  docker ps -q --filter 'name=^/thesis-bot$' --filter status=running
+}
+
 job_running() {
   # The bot gives each running job /jobs/<id> and removes it when the job ends;
   # queued jobs start right after, so an empty /jobs means an idle bot.
   # Compose cannot see the pre-Compose container we also remove below.
   local legacy jobs
-  legacy=$(docker ps -q --filter 'name=^/thesis-bot$' --filter status=running) || exit 1
+  legacy=$(legacy_running_id) || exit 1
   if [ -n "$legacy" ]; then
     # The earliest images predate isolated jobs and have no /jobs.
-    jobs=$(docker exec "$legacy" sh -c '[ ! -e /jobs ] || ls -A /jobs') || exit 1
-    if [ -n "$jobs" ]; then return 0; fi
+    if jobs=$(docker exec "$legacy" sh -c '[ ! -e /jobs ] || ls -A /jobs'); then
+      if [ -n "$jobs" ]; then return 0; fi
+    else
+      legacy=$(legacy_running_id) || exit 1
+      [ -z "$legacy" ] || exit 1
+    fi
   fi
 
   bot_running || return 1
