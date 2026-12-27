@@ -2224,7 +2224,13 @@ def test_manual_table_dashes(
     ]
 
 
-def test_table_year_title(inputs: tuple[Path, Path, Path]) -> None:
+@pytest.mark.parametrize(
+    ("translated", "year"),
+    [("\u20132019년", "2019년"), ("-2019", "2019"), ("-2019년", "2019년")],
+)
+def test_table_year_title(
+    inputs: tuple[Path, Path, Path], translated: str, year: str
+) -> None:
     pdf, source, korean = inputs
     caption = "Table 1\u20132019 survey results"
     _one_page_pdf(
@@ -2234,12 +2240,12 @@ def test_table_year_title(inputs: tuple[Path, Path, Path]) -> None:
         + _boxed_grid(50, 200, 550, 320, "Group Score A 10"),
     )
     source.write_text(f"Learning Again\n{caption}\n", encoding="utf-8")
-    korean.write_text("다시 배우기\n표 1\u20132019년 조사 결과\n", encoding="utf-8")
+    korean.write_text(f"다시 배우기\n표 1{translated} 조사 결과\n", encoding="utf-8")
 
     assert main(["hwpx", str(pdf), str(source), str(korean)]) == 0
     _, section = _parts(korean.with_suffix(".hwpx"))
     assert [_text(p) for p in section.findall("{*}p")][-2:] == [
-        "표 1. 2019년 조사 결과",
+        f"표 1. {year} 조사 결과",
         "GroupScoreA10",
     ]
 

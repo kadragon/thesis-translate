@@ -23,6 +23,7 @@ from src.core.paper_pdf import (
     is_reference_heading,
     table_caption,
     text_key,
+    translated_table_title,
 )
 
 if TYPE_CHECKING:
@@ -624,8 +625,7 @@ def _table_at(
     if original is None:
         msg = f"표 {number}의 셀 경계를 읽지 못했습니다. --tables로 셀을 지정하세요."
         raise ValueError(msg)
-    translated_caption = table_caption(text)
-    title = (translated_caption[2] or "") if translated_caption else text
+    title = translated_table_title(text, number)
     return _table_with_translation(original, extra or original, title), original
 
 

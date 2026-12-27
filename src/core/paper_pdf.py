@@ -53,14 +53,15 @@ _NUMBER_PART = r"[.\u2013-]\d+"
 # In "Table 1\u20132019 survey results", the year starts the title.
 _TABLE_NUMBER_PART = rf"(?!\u2013[12]\d{{3}}(?:년|\s+\S)){_NUMBER_PART}"
 # Keep the whole number: "Table 1.2 shows ..." cannot backtrack to "Table 1.".
+_TABLE_PREFIX = r"^(?:table|tabla|tabela|표)\s+"
 TABLE_CAPTION = re.compile(
-    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_TABLE_NUMBER_PART})*+|(?-i:[IVXLC]+))"
+    rf"{_TABLE_PREFIX}(\d+(?:{_TABLE_NUMBER_PART})*+|(?-i:[IVXLC]+))"
     r"(?:\s*\((?:continued|cont\.|continuaci[oó]n|계속)\))?"
     r"\s*(?:[.:\u2013\u2014-]\s*(.*)|$)",
     re.IGNORECASE,
 )
 _SPACED_CAPTION = re.compile(
-    rf"^(?:table|tabla|tabela|표)\s+(\d+(?:{_NUMBER_PART})+)\s+(.+)$", re.IGNORECASE
+    rf"{_TABLE_PREFIX}(\d+(?:{_NUMBER_PART})+)\s+(.+)$", re.IGNORECASE
 )
 # A mark after the caption, or in place of it: "Table 1. Results (continued)". The
 # words also end plain titles, so a mark needs brackets or a separator before it,
@@ -204,6 +205,17 @@ class PaperPDF:
 def table_caption(text: str) -> re.Match[str] | None:
     """Return a candidate for layout detection or a known caption block."""
     return TABLE_CAPTION.fullmatch(text) or _SPACED_CAPTION.fullmatch(text)
+
+
+def translated_table_title(text: str, number: str) -> str:
+    """Use the source number to disambiguate a dash before a numeric title."""
+    label = re.escape(number.replace("\u2013", "-"))
+    if match := re.match(
+        rf"{_TABLE_PREFIX}{label}-\s*", text.replace("\u2013", "-"), re.IGNORECASE
+    ):
+        return text[match.end() :]
+    caption = table_caption(text)
+    return (caption[2] or "") if caption else text
 
 
 def aligned_table_caption(
