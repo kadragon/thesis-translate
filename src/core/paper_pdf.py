@@ -124,7 +124,7 @@ _BLOCK_TAGS = {"P", "LI", *_HEADING_TAGS}
 _TAG_NAMES = {"ListItem": "LI"}  # some publishers give no role map for these
 _PAGE_MARKER = re.compile(r"^p\.\d+$")
 _NUMBERED_HEADING = re.compile(r"^(\d+(?:\.\d+)+|\d+\.)\.?\s+(\D.{0,140})$")
-REFERENCE_START = re.compile(
+_REFERENCE_START = re.compile(
     r"^\[\d+\]|^\d+\.\s|^.{1,150}?\((?:\d{4}[a-z]?|n\.d\.|s\.f\.)\)(?:\.|\s+[^\W\d_])"
 )
 _FIRST_NUMBER = re.compile(r"^(?:\[1\]|1\.\s)")
@@ -1191,7 +1191,7 @@ def _flat_references(lines: list[str]) -> list[str]:
                 starts = next(following, None) != last + 1
             last = number if starts else last
         else:
-            starts = REFERENCE_START.match(line) is not None
+            starts = _REFERENCE_START.match(line) is not None
         if starts or not entries:
             entries.append([line])
         else:
@@ -1338,7 +1338,7 @@ def _before_tagged_notes(
     later_columns: dict[int, list[float]],
 ) -> list[_Block]:
     """Recover entries only when the tags skip every visible reference start."""
-    if not body or not REFERENCE_START.match(body[0].text):
+    if not body or not _REFERENCE_START.match(body[0].text):
         return []
     # A publisher note in the second column leaves the first column intact.
     notes: dict[tuple[int, int], float] = {}
@@ -1361,7 +1361,7 @@ def _before_tagged_notes(
         page, column, top = _reading_position(line, later_columns)
         if top < notes.get((page, column), math.inf):
             recovered.append(line)
-        elif REFERENCE_START.match(line.text):
+        elif _REFERENCE_START.match(line.text):
             # Entry numbers can stand outside the tags of their entries.
             return []
     return recovered
@@ -1424,7 +1424,7 @@ def _reference_list(
         blocks = between(tagged)
     headings = [block for block in blocks if block.heading]
     blocks = [block for block in blocks if is_entry(block)]
-    if blocks and any(REFERENCE_START.match(block.text) for block in blocks):
+    if blocks and any(_REFERENCE_START.match(block.text) for block in blocks):
         return [_join_reference(block.text) for block in blocks]
 
     body = [line for line in between(lines) if is_entry(line)]

@@ -14,7 +14,6 @@ from hwpx import HwpxDocument
 from src.core.alignment import PAGE_MARKER
 from src.core.paper_pdf import (
     ABSTRACT,
-    REFERENCE_START,
     TABLE_NOTE,
     Bibliography,
     PaperTable,
@@ -657,10 +656,43 @@ def _reference_blocks(
         yield entry, entry, "reference"
 
 
+# Without PDF entries, look for an author and initials or an author-year
+# reference. A list number or a narrative citation alone can start ordinary prose.
+_BIBLIOGRAPHY_ENTRY = re.compile(
+    r"^(?:(?:\[\d+\]|\d+\.)\s+[A-Z]\.\s+\S|[^,]{1,80},\s+[A-Z]\.|"
+    r"[^.]{1,150}\((?:\d{4}[a-z]?|n\.d\.)\)\.\s+\S)"
+)
+
+
+def _bibliography_section(
+    blocks: list[tuple[str, str]], start: int, entries: set[str]
+) -> bool:
+    """Look past nested headings and introductory notes within this section."""
+    seen_text = False
+    for i in range(start + 1, len(blocks)):
+        source = blocks[i][0]
+        if PAGE_MARKER.fullmatch(source):
+            continue
+        if follows_references(source):
+            break
+        if _NUMBERED_MARKUP.match(source):
+            if seen_text:
+                break
+            continue
+        seen_text = True
+        if entries:
+            if text_key(source) in entries:
+                return True
+        elif _BIBLIOGRAPHY_ENTRY.match(source):
+            return True
+    return False
+
+
 def _place_references(
     blocks: list[tuple[str, str]], references: list[str]
 ) -> Iterator[tuple[str, str, str]]:
     start = _reference_start(blocks)
+    entries = {text_key(entry) for entry in references} if start is not None else set()
     in_references = False
     for index, (source, text) in enumerate(blocks):
         if index == start:
@@ -670,18 +702,7 @@ def _place_references(
         if follows_references(source):
             in_references = False
         elif in_references and _NUMBERED_MARKUP.match(source):
-            # A bibliography can itself be divided into named sections.
-            following = next(
-                (
-                    blocks[i][0]
-                    for i in range(index + 1, len(blocks))
-                    if not PAGE_MARKER.fullmatch(blocks[i][0])
-                ),
-                "",
-            )
-            in_references = (
-                bool(REFERENCE_START.match(following)) or following in references
-            )
+            in_references = _bibliography_section(blocks, index, entries)
         if not in_references or PAGE_MARKER.fullmatch(source):
             yield source, text, ""
         elif not references:
