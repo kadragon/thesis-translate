@@ -204,6 +204,24 @@ def test_failed_status_stops_deploy(server, probe):
     assert not (checkout / ".git/thesis-deployed-revision").exists()
 
 
+def test_failed_git_status_stops_before_updating_the_checkout(server):
+    checkout, state, env = server
+    previous = _git(checkout, "rev-parse", "HEAD")
+    git = state.parent / "bin/git"
+    git.write_text(
+        "#!/usr/bin/env bash\n"
+        'if [ "$1" = status ]; then exit 128; fi\n'
+        'exec "$REAL_GIT" "$@"\n',
+        encoding="utf-8",
+    )
+    git.chmod(0o755)
+    env["REAL_GIT"] = shutil.which("git")
+
+    assert _deploy(checkout, env).returncode != 0
+    assert _git(checkout, "rev-parse", "HEAD") == previous
+    assert _calls(state) == []
+
+
 def test_rejects_local_commit_ahead_of_target(server):
     checkout, state, env = server
     _git(checkout, "fetch", "origin")

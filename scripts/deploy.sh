@@ -67,7 +67,9 @@ main() {
   # Never deploy over local changes or from another branch.
   test -f .env || { echo ".env 파일이 없습니다." >&2; exit 1; }
   test "$(git branch --show-current)" = main || { echo "main 브랜치가 아닙니다." >&2; exit 1; }
-  test -z "$(git status --porcelain)" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
+  local changes
+  changes=$(git status --porcelain)
+  test -z "$changes" || { echo "커밋되지 않은 변경이 있습니다." >&2; exit 1; }
 
   git fetch --quiet origin main
   local target deployed
