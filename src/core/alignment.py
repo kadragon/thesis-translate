@@ -385,12 +385,23 @@ def find_term_shadows(paths: list[Path]) -> list[TermShadow]:
     return shadows
 
 
-# Look for an author-year separator or a name immediately before the year.
-# A year in prose such as "surveyed in 2022" does not identify a citation.
+# Match a name or quoted title and a year ending a citation component.
 _CITATION = re.compile(
-    r"\([^()]*(?:,\s*|(?:\b[A-Z]\w*|\bet al\.|\])\s+)"
-    r"(?:19|20)\d{2}[a-z]?\b[^()]*\)"
+    r"\((?:(?:[Ss]ee(?: also)?|e\.g\.,?|cf\.)\s+)?(?P<author>[^()]*?[^()\s])"
+    r"(?:,\s*|\s+)(?:ca?\.\s+)?(?:19|20)\d{2}[a-z]?(?=[,;:)])[^()]*\)"
 )
+
+
+def _omit_citation(match: re.Match[str]) -> str:
+    author = match["author"].strip()
+    if author.startswith(("“", '"', "\u2018")):
+        return " "
+    # A date or location after a preposition belongs to the surrounding prose.
+    if not author[:1].isupper() or re.search(
+        r"\b(?:in|since|during|from|until|before|after)(?:\s+\S+)?$", author
+    ):
+        return match[0]
+    return " "
 
 
 def find_term_violations(
@@ -413,7 +424,7 @@ def find_term_violations(
         patterns.append((re.compile(left + re.escape(term) + right, flags), entry))
     found: list[str] = []
     for label, index, src, dst in _labeled_pairs(source, translation):
-        prose = _CITATION.sub(" ", src)
+        prose = _CITATION.sub(_omit_citation, src)
         found.extend(
             f"{label} #{index}: {entry['term']} → {entry['translation']} 없음: "
             f"{src[:60]}"

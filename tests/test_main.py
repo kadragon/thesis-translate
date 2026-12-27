@@ -154,10 +154,7 @@ def test_forced_extract_to_stdout_pipe():
 from unittest.mock import patch
 from src.main import main
 
-with (
-    patch("src.main.configure_logging"),
-    patch("src.main.extract_blocks", return_value=["p.1", "Example"]),
-):
+with patch("src.main.extract_blocks", return_value=["p.1", "Example"]):
     raise SystemExit(main(["extract", "paper.pdf", "--force", "-o", "/dev/stdout"]))
 """
     result = subprocess.run(

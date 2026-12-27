@@ -328,25 +328,40 @@ def test_find_term_violations_reports_missing_korean_term():
     ]
 
 
-def test_find_term_violations_keeps_survey_year_prose():
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "adult learners surveyed in 2022",
+        "adult learners surveyed in March 2022",
+        "adult learners surveyed in Korea, 2022",
+        "In 2022 adult learners rose",
+        "adult learners, 2000 people",
+    ],
+)
+def test_find_term_violations_keeps_survey_year_prose(prose):
     terms = [{"term": "adult learners", "translation": "성인 학습자"}]
-    source = [
-        "p.1",
-        "Participants (adult learners surveyed in 2022) responded.",
-        "See the report (Council for Adult Learners, 2022).",
-        "See the report (Council for Adult Learners 2022).",
-    ]
-    translation = [
-        "p.1",
-        "참가자(2022년 조사)가 응답했다.",
-        "보고서 참조.",
-        "보고서 참조.",
-    ]
+    source = ["p.1", f"Participants ({prose}) responded."]
+    translation = ["p.1", "참가자(2022년 조사)가 응답했다."]
 
     assert find_term_violations(source, translation, terms) == [
-        "p.1 #1: adult learners → 성인 학습자 없음: "
-        "Participants (adult learners surveyed in 2022) responded."
+        f"p.1 #1: adult learners → 성인 학습자 없음: {source[1][:60]}"
     ]
+
+
+@pytest.mark.parametrize(
+    "citation",
+    [
+        "Council for Adult Learners, 2022",
+        "Council for Adult Learners 2022",
+        "“Adult learners,” 2022",
+        "Adult Learners Institute, ca. 2005",
+        "Adult Learners Council et al 2022",
+    ],
+)
+def test_find_term_violations_skips_author_year_variants(citation):
+    terms = [{"term": "adult learners", "translation": "성인 학습자"}]
+    source = ["p.1", f"See the report ({citation})."]
+    assert not find_term_violations(source, ["p.1", "보고서 참조."], terms)
 
 
 def test_find_term_violations_ignores_terms_inside_parenthetical_citations():
