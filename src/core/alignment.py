@@ -319,7 +319,9 @@ def _read_term_file(path: Path) -> list[dict[str, str]]:
     entries = check_term_entries(data, path)
     # The bot editor must still be able to repair a blank translation.
     for index, entry in enumerate(entries, 1):
-        if not entry["term"].strip() or not entry["translation"].strip():
+        entry["term"] = entry["term"].strip()
+        entry["translation"] = entry["translation"].strip()
+        if not entry["term"] or not entry["translation"]:
             msg = f"{path} #{index}: 원어나 번역어가 비어 있습니다."
             raise ValueError(msg)
     return entries

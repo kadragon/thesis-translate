@@ -468,7 +468,11 @@ class ClaudeRunner:
     def _send(self, job: Job, text: str) -> None:
         """Best effort: a failed notice must not drop or abort the job."""
         try:
-            self._notifier.send_message(job.chat_id, _clip(self._redact(text)))
+            text = self._redact(text)
+            # A space at a suggestion chunk boundary can separate two words.
+            if len(text) > MAX_MESSAGE_CHARS:
+                text = _clip(text)
+            self._notifier.send_message(job.chat_id, text)
         except Exception:
             logger.exception("작업 %s: 메시지 전송 실패", job.job_id)
 

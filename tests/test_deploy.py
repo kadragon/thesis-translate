@@ -462,3 +462,15 @@ def test_bot_build_excludes_paper_exports(tmp_path: Path) -> None:
     )
     assert (result / "main.py").is_file()
     assert not [name for name in artifacts if (result / name).exists()]
+
+
+def test_auto_deploy_reports_lock_tool_failure_before_updating(server):
+    checkout, state, env = server
+    previous = _git(checkout, "rev-parse", "HEAD")
+    flock = state.parent / "bin/flock"
+    flock.write_text("#!/bin/sh\nexit 127\n", encoding="utf-8")
+    flock.chmod(0o755)
+
+    assert _deploy(checkout, env).returncode == 127  # noqa: PLR2004
+    assert _git(checkout, "rev-parse", "HEAD") == previous
+    assert _calls(state) == []

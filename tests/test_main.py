@@ -831,3 +831,59 @@ def test_extract_judges_scans_before_cleanup_empties_table_pages(tmp_path):
     with patch("src.core.pdf_extractor.extract_pdf_text", side_effect=text):
         assert main(["extract", "paper.pdf", "-o", str(out)]) == 0
     assert out.read_text(encoding="utf-8") == "  p.1\n\n  Title\n\n  p.2\n\n  p.3\n\n"
+
+
+def test_forced_extract_does_not_skip_a_missing_directory(tmp_path):
+    original = tmp_path / "paper_en.txt"
+    original.write_text("hand edited", encoding="utf-8")
+    output = tmp_path / "missing" / ".." / original.name
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        code = main(["extract", "paper.pdf", "--force", "-o", str(output)])
+
+    assert original.read_text(encoding="utf-8") == "hand edited"
+    assert code == 1
+
+
+@pytest.mark.parametrize("force", [False, True])
+def test_extract_resolves_parent_after_directory_symlink(tmp_path, force):
+    real = tmp_path / "real"
+    (real / "child").mkdir(parents=True)
+    link = tmp_path / "link"
+    link.symlink_to(real / "child", target_is_directory=True)
+    output = link / ".." / "paper_en.txt"
+    command = ["extract", "paper.pdf", "-o", str(output)]
+    if force:
+        (real / output.name).write_text("old", encoding="utf-8")
+        command.append("--force")
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        assert main(command) == 0
+
+    assert (real / output.name).read_text(encoding="utf-8") == "  p.1\n\n  New.\n\n"
+    assert not (tmp_path / output.name).exists()
+
+
+def test_forced_extract_rejects_a_link_through_a_missing_directory(tmp_path):
+    output = tmp_path / "paper_en.txt"
+    output.symlink_to("missing/../new.txt")
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        code = main(["extract", "paper.pdf", "--force", "-o", str(output)])
+
+    assert code == 1
+    assert output.is_symlink()
+    assert not (tmp_path / "new.txt").exists()
+
+
+def test_forced_extract_creates_a_missing_leaf_through_links(tmp_path):
+    output = tmp_path / "paper_en.txt"
+    output.symlink_to("alias")
+    (tmp_path / "alias").symlink_to("new.txt")
+
+    with patch("src.core.pdf_extractor.extract_pdf_text", return_value="New."):
+        assert main(["extract", "paper.pdf", "--force", "-o", str(output)]) == 0
+
+    assert output.is_symlink()
+    assert (tmp_path / "alias").is_symlink()
+    assert (tmp_path / "new.txt").read_text(encoding="utf-8") == "  p.1\n\n  New.\n\n"

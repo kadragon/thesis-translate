@@ -270,12 +270,17 @@ def _copy_regular(work_fd: int, name: str, dest_fd: int) -> None:
         except OSError as exc:
             logger.warning("산출물 %s을(를) outputs에 쓸 수 없습니다: %s", name, exc)
             return
-        with (
-            os.fdopen(out_fd, "wb") as out,
-            os.fdopen(src_fd, "rb", closefd=False) as src,
-        ):
-            os.fchmod(out.fileno(), 0o644)
-            shutil.copyfileobj(src, out, _COPY_CHUNK)
+        try:
+            with (
+                os.fdopen(out_fd, "wb") as out,
+                os.fdopen(src_fd, "rb", closefd=False) as src,
+            ):
+                os.fchmod(out.fileno(), 0o644)
+                shutil.copyfileobj(src, out, _COPY_CHUNK)
+        except OSError:
+            # A failed copy or flush must not leave a partial export on disk.
+            os.unlink(name, dir_fd=dest_fd)
+            raise
     finally:
         os.close(src_fd)
 
