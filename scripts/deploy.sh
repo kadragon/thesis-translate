@@ -34,12 +34,15 @@ legacy_jobs() {
     for status in /proc/[0-9]*/status; do
       while read -r key value; do
         case "$key" in
-          State:) case "$value" in Z*) break ;; esac ;;
+          State:) case "$value" in Z*) continue 2 ;; esac ;;
           PPid:)
             if [ "$value" = 1 ]; then echo busy; exit 0; fi
-            break ;;
+            continue 2 ;;
         esac
-      done < "$status" || exit 1
+      done < "$status"
+      # The process may have exited since glob expansion. An existing
+      # status without a readable state or parent is a failed probe.
+      [ ! -e "$status" ] || exit 1
     done
   '
 }

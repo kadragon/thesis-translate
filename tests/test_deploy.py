@@ -362,6 +362,27 @@ def test_legacy_image_without_job_isolation_protects_active_work(server, marker)
     assert not (checkout / ".git/thesis-deployed-revision").exists()
 
 
+@pytest.mark.parametrize("vanished", [True, False])
+def test_legacy_status_disappears_or_is_unreadable(server, vanished):
+    checkout, state, env = server
+    for flag in ("legacy", "no_jobs_dir", "busy"):
+        (state / flag).touch()
+    # PID 2 sorts before the busy child. Both entries match the shell glob.
+    status = state / "proc/2/status"
+    status.parent.mkdir()
+    if vanished:
+        status.symlink_to("gone")
+    else:
+        # Reading a directory fails even when the test runs as root.
+        status.mkdir()
+
+    result = _deploy(checkout, env)
+
+    assert result.returncode == (0 if vanished else 1), result.stderr
+    assert _calls(state) == []
+    assert not (state / "removed").exists()
+
+
 def test_legacy_image_without_job_isolation_can_be_replaced(server):
     checkout, state, env = server
     (state / "legacy").touch()
