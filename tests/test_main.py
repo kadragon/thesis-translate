@@ -305,9 +305,16 @@ def test_format_indents_output_file(tmp_path):
     assert dst.read_text(encoding="utf-8") == "  p.1\n\n  가.\n"
 
 
-def test_format_preserves_translation_on_short_write(tmp_path):
+@pytest.mark.parametrize(
+    ("command", "expected_line"),
+    [
+        (["format"], "  번역하고, 검토합니다.\n"),
+        (["polish", "--commas"], "번역하고 검토합니다.\n"),
+    ],
+)
+def test_preserves_translation_on_short_write(tmp_path, command, expected_line):
     dst = tmp_path / "paper_ko.txt"
-    original = "번역한 문단입니다.\n" * 100
+    original = "번역하고, 검토합니다.\n" * 100
     dst.write_text(original, encoding="utf-8")
     # Only the child has a file size limit. Buffered output fails on flush.
     script = """
@@ -318,18 +325,23 @@ from src.main import main
 
 resource.setrlimit(resource.RLIMIT_FSIZE, (128, 128))
 try:
-    main(["format", sys.argv[1]])
+    main(sys.argv[1:])
 except OSError as exc:
     sys.exit(exc.errno != errno.EFBIG)
 sys.exit(1)
 """
     result = subprocess.run(
-        [sys.executable, "-B", "-c", script, str(dst)], capture_output=True, check=False
+        [sys.executable, "-B", "-c", script, *command, str(dst)],
+        capture_output=True,
+        check=False,
     )
 
     assert result.returncode == 0, result.stderr
     assert dst.read_text(encoding="utf-8") == original
     assert list(tmp_path.iterdir()) == [dst]
+
+    assert main([*command, str(dst)]) == 0
+    assert dst.read_text(encoding="utf-8") == expected_line * 100
 
 
 def test_extract_reports_pdftotext_failure_without_traceback(tmp_path):

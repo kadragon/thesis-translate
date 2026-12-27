@@ -33,7 +33,7 @@ from src.core.polish import remove_connective_commas
 from src.hwpx_cli import add_commands
 from src.utils.output_formatter import OutputFormatter
 from src.utils.rich_logging import configure_logging
-from src.utils.text_file import NotUtf8Error, read_text
+from src.utils.text_file import NotUtf8Error, read_text, replace_text
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -235,7 +235,7 @@ def _polish(args: argparse.Namespace) -> int:
     text, count = remove_connective_commas(
         read_text(path), [entry["translation"] for entry in terms]
     )
-    path.write_text(text, encoding="utf-8")
+    replace_text(path, text)
     logger.info("연결어미 뒤 쉼표 %d개를 지웠습니다: %s", count, path)
     return 0
 
