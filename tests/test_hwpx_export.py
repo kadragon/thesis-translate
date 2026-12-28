@@ -478,6 +478,11 @@ def _without_pdf_entries(
         "Smith and Lee (2020). Working together.",
         "1. Smith J, Lee K. A title. Nature. 2020;1:2-3.",
         "2. Lee K. A title. Nature. 2020;1(2):3-4.",
+        "[1] J. Smith, A title, Nature, 2020.",
+        "[2] J.-P. van der Berg and É. Lee. A title. 2020.",
+        "[3] J. A. Smith et al., A title, 2020.",
+        "World Health Organization (WHO). (2020). Health report.",
+        "World Health Organization [WHO]. (2020). Health report.",
     ],
 )
 def test_fallback_entry(inputs: tuple[Path, Path, Path], entry: str) -> None:
@@ -567,6 +572,22 @@ def test_data_sources_keeps_prose(inputs: tuple[Path, Path, Path], prose: str) -
         inputs, f"## Data sources\n{prose}", "## 자료 출처\n번역된 본문."
     )
     assert texts == ["자료 출처", "번역된 본문."]
+
+
+@pytest.mark.parametrize(
+    "prose",
+    [
+        "[1] J. Smith rated each item, then A. Lee checked it.",
+        "[2] J. Smith and A. Lee rated each item in 2020.",
+        "The World Health Organization (WHO) (2020). It covers 40 schools.",
+        "We used data from the World Health Organization (WHO) in (2020).",
+    ],
+)
+def test_sources_keeps_prose(inputs: tuple[Path, Path, Path], prose: str) -> None:
+    texts = _without_pdf_entries(
+        inputs, f"## Sources\n{prose}", "## 자료\n번역된 본문."
+    )
+    assert texts == ["자료", "번역된 본문."]
 
 
 @pytest.mark.parametrize("page", ["", "p.453\n"])

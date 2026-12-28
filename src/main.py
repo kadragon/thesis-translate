@@ -106,6 +106,11 @@ def _extract(args: argparse.Namespace) -> int:
     except FileExistsError:
         logger.error(_OUTPUT_EXISTS, output)  # noqa: TRY400
         return 1
+    except BrokenPipeError:
+        logger.error(  # noqa: TRY400
+            "읽는 쪽이 파이프를 먼저 닫아 출력을 끝내지 못했습니다: %s", output
+        )
+        return 1
     except (PermissionError, FileNotFoundError) as exc:
         # Staging errors may identify a temporary file instead of the output.
         exc.filename = output

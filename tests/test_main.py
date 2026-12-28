@@ -165,6 +165,37 @@ with patch("src.main.extract_blocks", return_value=["p.1", "Example"]):
     assert result.stdout == b"  p.1\n\n  Example\n\n"
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="requires Linux /dev/stdout")
+@pytest.mark.parametrize("count", [1, 5000])
+def test_extract_reports_closed_pipe_reader(count):
+    # The short text fails on close, the long one while it is written.
+    script = f"""
+from unittest.mock import patch
+from src.main import main
+
+with patch("src.main.extract_blocks", return_value=["Example"] * {count}):
+    raise SystemExit(main(["extract", "paper.pdf", "--force", "-o", "/dev/stdout"]))
+"""
+    reader, writer = os.pipe()
+    os.close(reader)
+    try:
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            stdout=writer,
+            stderr=subprocess.PIPE,
+            check=False,
+            timeout=10,
+            encoding="utf-8",
+        )
+    finally:
+        os.close(writer)
+
+    assert result.returncode == 1
+    assert result.stderr == (
+        "읽는 쪽이 파이프를 먼저 닫아 출력을 끝내지 못했습니다: /dev/stdout\n"
+    )
+
+
 def test_extract_overwrites_with_force(tmp_path):
     out = tmp_path / "in.txt"
     out.write_text("old", encoding="utf-8")
