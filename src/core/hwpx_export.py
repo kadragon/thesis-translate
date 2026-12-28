@@ -660,11 +660,23 @@ def _reference_blocks(
 _SOURCES_HEADING = re.compile(
     r"(?:(?:primary|secondary|key|other)\s+)?sources[.:]?", re.IGNORECASE
 )
+# An abbreviated group author ends with its own period: "Name (ABC). (2020)."
 _AUTHOR_YEAR = re.compile(
-    r"^[^\W\d_][\w.,'\u2019& -]{0,149}\s+\((?:\d{4}[a-z]?|n\.d\.)\)\."
+    r"^[^\W\d_][\w.,'\u2019& -]{0,149}(?:\s+[(\[][A-Z][\w.& -]{1,29}[)\]]\.)?"
+    r"\s+\((?:\d{4}[a-z]?|n\.d\.)\)\."
 )
 _NUMBERED_ENTRY = re.compile(
     r"^(?:\[\d+\]|\d+\.)\s+(?:\S+,\s+[A-Z]\.|\S+\s+[A-Z]{1,3}[,.].*\b\d{4};\s*\d+[:(])"
+)
+# Initials, up to two short particles such as "van der", and a one- or two-word surname.
+_INITIALS_AUTHOR = (
+    r"(?:[^\W\d_a-z]\.[\s-]?)+(?:[a-z]{1,3}\s+){0,2}"
+    r"[^\W\d_a-z][\w'\u2019-]+(?:\s+[^\W\d_a-z][\w'\u2019-]+)?"
+)
+# Punctuation right after the names separates an entry from a sentence about a person.
+_BRACKETED_ENTRY = re.compile(
+    rf"^\[\d+\]\s+{_INITIALS_AUTHOR}(?:\s+(?:and|&)\s+{_INITIALS_AUTHOR})?"
+    r"(?:\s+et\s+al)?[.,]"
 )
 
 
@@ -674,7 +686,10 @@ def _fallback_entry(source: str, heading: str) -> bool:
         _NUMBERED_MARKUP.sub("", heading)
     ):
         return False
-    return bool(_AUTHOR_YEAR.match(source) or _NUMBERED_ENTRY.match(source))
+    return any(
+        pattern.match(source)
+        for pattern in (_AUTHOR_YEAR, _NUMBERED_ENTRY, _BRACKETED_ENTRY)
+    )
 
 
 def _pdf_entry_end(
