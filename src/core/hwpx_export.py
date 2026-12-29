@@ -662,9 +662,18 @@ _SOURCES_HEADING = re.compile(
 )
 # An abbreviated group author ends with its own period: "Name (ABC). (2020)."
 _AUTHOR_YEAR = re.compile(
-    r"^[^\W\d_][\w.,'\u2019& -]{0,149}(?:\s+[(\[][A-Z][\w.& -]{1,29}[)\]]\.)?"
+    r"^([^\W\d_][\w.,'\u2019& -]{0,149}(?:\s+[(\[][A-Z][\w.& -]{1,29}[)\]]\.)?)"
     r"\s+\((?:\d{4}[a-z]?|n\.d\.)\)\."
 )
+# Lowercase words found inside personal and group names. Any other one, such as a verb,
+# makes the text before the year a sentence.
+_NAME_WORD = re.compile(
+    r"a|al|and|at|by|et|for|in|of|on|the|to|with"
+    r"|af|da|das|de|del|della|den|der|des|di|do|dos|du|e|el|i|la|las|le|les|los"
+    r"|ten|ter|und|van|von|y|zu|zum|zur"
+)
+# A group author's own period: not that of "et al.", an initial or "Jr.".
+_CLOSED_AUTHOR = re.compile(r"(?:\w{3}|[)\]])\.$")
 _NUMBERED_ENTRY = re.compile(
     r"^(?:\[\d+\]|\d+\.)\s+(?:\S+,\s+[A-Z]\.|\S+\s+[A-Z]{1,3}[,.].*\b\d{4};\s*\d+[:(])"
 )
@@ -674,10 +683,22 @@ _INITIALS_AUTHOR = (
     r"[^\W\d_a-z][\w'\u2019-]+(?:\s+[^\W\d_a-z][\w'\u2019-]+)?"
 )
 # Punctuation right after the names separates an entry from a sentence about a person.
+# The period of "et al." does not when a lowercase word follows, even after "(2020)".
 _BRACKETED_ENTRY = re.compile(
     rf"^\[\d+\]\s+{_INITIALS_AUTHOR}(?:\s+(?:and|&)\s+{_INITIALS_AUTHOR})?"
-    r"(?:\s+et\s+al)?[.,]"
+    r"(?:[.,]|\s+et\s+al(?:,|\.(?!\s+(?:[(\[][^)\]]*[)\]]\s+)?[a-z]+\b)))"
 )
+
+
+def _author_year_entry(source: str) -> bool:
+    match = _AUTHOR_YEAR.match(source)
+    if not match:
+        return False
+    author = match[1]
+    return bool(_CLOSED_AUTHOR.search(author)) or not any(
+        word.isalpha() and word.islower() and not _NAME_WORD.fullmatch(word)
+        for word in author.split()
+    )
 
 
 def _fallback_entry(source: str, heading: str) -> bool:
@@ -686,9 +707,8 @@ def _fallback_entry(source: str, heading: str) -> bool:
         _NUMBERED_MARKUP.sub("", heading)
     ):
         return False
-    return any(
-        pattern.match(source)
-        for pattern in (_AUTHOR_YEAR, _NUMBERED_ENTRY, _BRACKETED_ENTRY)
+    return _author_year_entry(source) or any(
+        pattern.match(source) for pattern in (_NUMBERED_ENTRY, _BRACKETED_ENTRY)
     )
 
 
