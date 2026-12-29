@@ -483,6 +483,10 @@ def _without_pdf_entries(
         "[3] J. A. Smith et al., A title, 2020.",
         "World Health Organization (WHO). (2020). Health report.",
         "World Health Organization [WHO]. (2020). Health report.",
+        "[4] J. Smith et al. A title. 2020.",
+        "[5] J. Smith et al. (2020). A title.",
+        "National center for education statistics. (2020). Health report.",
+        "hooks, b. (2000). Work.",
     ],
 )
 def test_fallback_entry(inputs: tuple[Path, Path, Path], entry: str) -> None:
@@ -581,6 +585,10 @@ def test_data_sources_keeps_prose(inputs: tuple[Path, Path, Path], prose: str) -
         "[2] J. Smith and A. Lee rated each item in 2020.",
         "The World Health Organization (WHO) (2020). It covers 40 schools.",
         "We used data from the World Health Organization (WHO) in (2020).",
+        "[1] J. Smith et al. rated each item independently.",
+        "[1] J. Smith et al. (2020) rated each item independently.",
+        "The sample was drawn from Smith (2020). It covers 40 schools.",
+        "We followed the procedure of Smith et al. (2020). It covers 40 schools.",
     ],
 )
 def test_sources_keeps_prose(inputs: tuple[Path, Path, Path], prose: str) -> None:
