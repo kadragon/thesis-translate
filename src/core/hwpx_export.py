@@ -758,13 +758,17 @@ def _without_plain_captions(
         keys = [text_key(word) for word in words]
         starts = list(accumulate(map(len, keys), initial=0))
         joined = "".join(keys)
-        found = (joined.find(caption) for caption in captions)
-        cuts = [
-            starts.index(at)
-            for at, caption in zip(found, captions, strict=True)
-            if at in starts and at + len(caption) in starts
-        ]
-        if text := " ".join(words[: min(cuts, default=None)]):
+        # "Table 1: Title" is the entry's own title; the caption has no separator.
+        cuts = (
+            index
+            for index, at in enumerate(starts)
+            if any(
+                joined.startswith(caption, at) and at + len(caption) in starts
+                for caption in captions
+            )
+            and not table_caption(re.sub(r"^\W+", "", " ".join(words[index:])))
+        )
+        if text := " ".join(words[: next(cuts, None)]):
             kept.append(text)
     return kept
 

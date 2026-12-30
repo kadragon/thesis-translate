@@ -70,8 +70,10 @@ _CITATION_MARKS = (
     r"|[\d\u00b9\u00b2\u00b3\u2070\u2074-\u2079,\u2013-]|(?<=,)\s+(?=\d))*"
 )
 # With a citation mark, a sentence needs its period: "표 1 캐나다 [12]" is a title.
+# So is "캐나다 (2020).": a citation in a sentence names its author.
+_YEARS_ONLY = r"\s*\([12]\d{3}(?:[\u2013-]\d{2,4})?년?\)\.$"
 _KOREAN_SENTENCE = re.compile(
-    rf"다(?:[.)]*|\)*{_CITATION_MARKS}\.[.)]*{_CITATION_MARKS})$"
+    rf"다(?!{_YEARS_ONLY})(?:[.)]*|\)*{_CITATION_MARKS}\.[.)]*{_CITATION_MARKS})$"
 )
 # A mark after the caption, or in place of it: "Table 1. Results (continued)". The
 # words also end plain titles, so a mark needs brackets or a separator before it,

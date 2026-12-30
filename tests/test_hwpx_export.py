@@ -2619,6 +2619,38 @@ def test_plain_caption_inside_the_reference_list(tmp_path: Path, url: str) -> No
 
 
 @pytest.mark.parametrize(
+    "title",
+    [
+        "Table 1: Scores by group in the survey.",
+        '"Table 1: Scores by group in the survey."',
+        "Table 1 - Scores by group in the survey.",
+    ],
+)
+def test_reference_title_that_repeats_a_plain_caption(
+    tmp_path: Path, title: str
+) -> None:
+    first = f"Adams, K. (2019). {title} Press."
+    second = "Smith, J. (2020). Learning. Journal, 1(2), 3."
+    # The caption itself is read into the entry whose title repeats it.
+    lines = ["References", first, "Table 1 Scores by group", "Group A", second]
+    stream = "".join(
+        _caption(50, 130 + 20 * index, _escape(line))
+        for index, line in enumerate(lines)
+    )
+    command, output = _plain_caption_inputs(
+        tmp_path,
+        stream,
+        "Learning Again\nTable 1 Scores by group\nEnd.\n",
+        "다시 배우기\n표 1 집단별 점수\n끝.\n",
+    )
+
+    assert main(command) == 0
+    _, section = _parts(output)
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[texts.index("참고문헌") + 1 :] == [first, second]
+
+
+@pytest.mark.parametrize(
     ("source", "translated"),
     [
         ("Table 1 shows the scores.", "표 1은 점수를 보여 준다."),
@@ -2654,12 +2686,18 @@ def test_plain_number_prose_is_not_a_caption(
         ("Table 1 Title", "표 1 제목"),
         ("Table 1 Scores by group [12]", "표 1 집단별 점수 [12]"),
         ("Table 1 Schools in Canada (2020)", "표 1 학교 현황, 캐나다 (2020)"),
+        ("Table 1 Schools in Canada (2020).", "표 1 학교 현황, 캐나다 (2020)."),
+        ("Table 1 Schools, Canada (2019-2020).", "표 1 학교, 캐나다(2019-2020년)."),
     ],
 )
 def test_plain_number_caption_that_ends_like_a_citation(
-    source: str, translated: str
+    tmp_path: Path, source: str, translated: str
 ) -> None:
     assert aligned_table_caption(source, translated, PaperPDF(Bibliography("")))
+    command, _ = _plain_caption_inputs(
+        tmp_path, "", f"Learning Again\n{source}\n", f"다시 배우기\n{translated}\n"
+    )
+    assert main(command) == 0
 
 
 def test_plain_number_prose_that_starts_like_the_grid_title_stays_prose() -> None:
