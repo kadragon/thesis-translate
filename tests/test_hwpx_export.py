@@ -2588,6 +2588,30 @@ def test_plain_number_caption(tmp_path: Path, place: str, translated: str) -> No
     texts = [_text(p) for p in section.findall("{*}p")]
     assert "표 1은 점수를 보여 준다." in texts
     assert texts[-3:] == ["표 1. 집단별 점수", "집단점수", "끝."]
+    if place == "after references":
+        assert texts[texts.index("참고문헌") + 1 : -3] == [entry]
+
+
+def test_plain_caption_inside_the_reference_list(tmp_path: Path) -> None:
+    first = "Adams, K. (2019). Teaching. Journal, 2(1), 4."
+    second = "Smith, J. (2020). Learning. Journal, 1(2), 3."
+    lines = ["References", first, "Table 1 Scores", "by group", "Group A", second]
+    stream = "".join(
+        _caption(50, 130 + 20 * index, _escape(line))
+        for index, line in enumerate(lines)
+    )
+    # The translation input normally leaves the reference list out.
+    command, output = _plain_caption_inputs(
+        tmp_path,
+        stream,
+        "Learning Again\nTable 1 Scores by group\nEnd.\n",
+        "다시 배우기\n표 1 집단별 점수\n끝.\n",
+    )
+
+    assert main(command) == 0
+    _, section = _parts(output)
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert texts[texts.index("참고문헌") + 1 :] == [first, second]
 
 
 @pytest.mark.parametrize(
@@ -2595,6 +2619,14 @@ def test_plain_number_caption(tmp_path: Path, place: str, translated: str) -> No
     [
         ("Table 1 shows the scores.", "표 1은 점수를 보여 준다."),
         ("Table 1 shows the scores.", "표 1 전체에서 점수를 볼 수 있다."),
+        ("Table 1 shows the scores.[12]", "표 1 전체에서 점수를 볼 수 있다.[12]"),
+        ("Table 1 shows the scores [1, 2].", "표 1 전체에서 점수를 볼 수 있다 [1, 2]."),
+        ("Table 1 shows the scores.3,4", "표 1 전체에서 점수를 볼 수 있다.3,4"),
+        ("Table 1 shows the scores.\u00b9", "표 1 전체에서 점수를 볼 수 있다.\u00b9"),
+        (
+            "Table 1 shows the scores (Smith, 2020).",
+            "표 1 전체에서 점수를 볼 수 있다(Smith, 2020).",
+        ),
         ("Table 1 and Figure 2 show the scores.", "표 1 및 그림 2 참조"),
         ("Table 1 Scores by group", "표 2 집단별 점수"),
     ],
@@ -2609,6 +2641,20 @@ def test_plain_number_prose_is_not_a_caption(
         tmp_path, "", f"Learning Again\n{source}\n", f"다시 배우기\n{translated}\n"
     )
     assert main(command) == 1
+
+
+@pytest.mark.parametrize(
+    ("source", "translated"),
+    [
+        ("Table 1 Title", "표 1 제목"),
+        ("Table 1 Scores by group [12]", "표 1 집단별 점수 [12]"),
+        ("Table 1 Schools in Canada (2020)", "표 1 학교 현황, 캐나다 (2020)"),
+    ],
+)
+def test_plain_number_caption_that_ends_like_a_citation(
+    source: str, translated: str
+) -> None:
+    assert aligned_table_caption(source, translated, PaperPDF(Bibliography("")))
 
 
 def test_plain_number_prose_that_starts_like_the_grid_title_stays_prose() -> None:

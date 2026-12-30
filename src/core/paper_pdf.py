@@ -65,7 +65,14 @@ _SPACED_CAPTION = re.compile(
 )
 # Prose looks the same ("Table 1 shows ..."), so only a translation can confirm it.
 _PLAIN_CAPTION = re.compile(rf"{_TABLE_PREFIX}(\d+)\s+(.+)$", re.IGNORECASE)
-_KOREAN_SENTENCE = re.compile(r"다[.)]*$")
+_CITATION_MARKS = (
+    r"(?:\s*(?:\[[^\[\]]*\]|\([^()]*\))"
+    r"|[\d\u00b9\u00b2\u00b3\u2070\u2074-\u2079,\u2013-])*"
+)
+# With a citation mark, a sentence needs its period: "표 1 캐나다 [12]" is a title.
+_KOREAN_SENTENCE = re.compile(
+    rf"다(?:[.)]*|\)*{_CITATION_MARKS}\.[.)]*{_CITATION_MARKS})$"
+)
 # A mark after the caption, or in place of it: "Table 1. Results (continued)". The
 # words also end plain titles, so a mark needs brackets or a separator before it,
 # and a noun ("treatment continuation") needs brackets.
