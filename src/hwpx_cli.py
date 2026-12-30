@@ -50,7 +50,8 @@ def _export(args: argparse.Namespace) -> int:
     try:
         paper = read_paper_pdf(args.pdf)
         raw = json.loads(read_text(args.tables)) if args.tables else {}
-        tables, missing_translations = prepare_translated_tables(raw, paper, source)
+        blocks = list(zip(source, translation, strict=True))
+        tables, missing_translations = prepare_translated_tables(raw, paper, blocks)
         if missing_translations:
             logger.warning("원문 셀을 넣습니다. 표 %s", ", ".join(missing_translations))
         terms_path = args.source.with_name(
@@ -59,7 +60,7 @@ def _export(args: argparse.Namespace) -> int:
         terms = load_terms([terms_path])
         document = build_hwpx(
             paper,
-            list(zip(source, translation, strict=True)),
+            blocks,
             terms,
             tables,
             args.translated_on or date.today(),

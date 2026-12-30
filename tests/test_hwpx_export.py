@@ -15,7 +15,15 @@ from pdfminer.pdfexceptions import PDFValueError
 from pdfminer.psexceptions import PSEOF
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
-from src.core.paper_pdf import heading_levels, read_paper_pdf, text_key
+from src.core.paper_pdf import (
+    Bibliography,
+    PaperPDF,
+    PaperTable,
+    aligned_table_caption,
+    heading_levels,
+    read_paper_pdf,
+    text_key,
+)
 from src.main import main
 
 if TYPE_CHECKING:
@@ -1348,7 +1356,12 @@ def test_heading_levels_keep_tagged_levels():
     assert heading_levels(sources, "", headings, tagged=True) == [1, 2, 2, 0]
 
 
-def _pages_pdf(path: Path, *streams: str, structure: tuple[str, ...] = ()) -> None:
+def _pages_pdf(
+    path: Path,
+    *streams: str,
+    structure: tuple[str, ...] = (),
+    font: str = "Helvetica",
+) -> None:
     """Write one page per stream; the first structure object is the tag tree root."""
     first = 4  # object number of the first page; each page is followed by its stream
     kids = " ".join(f"{first + 2 * index} 0 R" for index in range(len(streams)))
@@ -1356,7 +1369,7 @@ def _pages_pdf(path: Path, *streams: str, structure: tuple[str, ...] = ()) -> No
     elements = [
         f"<< /Type /Catalog /Pages 2 0 R {root}>>".encode(),
         f"<< /Type /Pages /Kids [{kids}] /Count {len(streams)} >>".encode(),
-        b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+        f"<< /Type /Font /Subtype /Type1 /BaseFont /{font} >>".encode(),
     ]
     for index, content in enumerate(streams):
         stream = content.replace("\u2013", r"\261")  # Helvetica StandardEncoding
@@ -2527,6 +2540,86 @@ def test_prose_alone_cannot_confirm_a_manual_table(tmp_path: Path) -> None:
 
     assert main([*command, "--tables", str(tables)]) == 1
     assert main(command) == 0
+
+
+def _plain_caption_inputs(
+    tmp_path: Path, stream: str, source: str, korean: str
+) -> tuple[list[str], Path]:
+    """Return an export command for a PDF with no grid, and its output path."""
+    pdf = tmp_path / "paper.pdf"
+    source_path = tmp_path / "paper_en.txt"
+    korean_path = tmp_path / "paper_ko.txt"
+    tables = tmp_path / "tables.json"
+    _one_page_pdf(pdf, _caption(50, 100, "Learning Again") + stream)
+    source_path.write_text(source, encoding="utf-8")
+    korean_path.write_text(korean, encoding="utf-8")
+    tables.write_text('{"1":{"rows":[["집단","점수"]]}}', encoding="utf-8")
+    command = ["hwpx", str(pdf), str(source_path), str(korean_path)]
+    return [*command, "--tables", str(tables)], korean_path.with_suffix(".hwpx")
+
+
+@pytest.mark.parametrize("translated", ["표 1 집단별 점수", "표 1. 집단별 점수"])
+@pytest.mark.parametrize("place", ["body", "bold", "after references"])
+def test_plain_number_caption(tmp_path: Path, place: str, translated: str) -> None:
+    caption = "Table 1 Scores by group"
+    stream = _caption(50, 190, caption)
+    source, korean = f"{caption}\nEnd.", f"{translated}\n끝."
+    if place == "after references":
+        entry = "Smith, J. (2020). Learning. Journal, 1(2), 3."
+        stream = (
+            _caption(50, 130, "References") + _caption(50, 150, _escape(entry)) + stream
+        )
+        source = f"References\n{entry}\n{source}"
+        korean = f"참고문헌\n{entry}\n{korean}"
+    command, output = _plain_caption_inputs(
+        tmp_path,
+        stream,
+        f"Learning Again\nTable 1 shows the scores.\n{source}\n",
+        f"다시 배우기\n표 1은 점수를 보여 준다.\n{korean}\n",
+    )
+    if place == "bold":
+        pdf = tmp_path / "paper.pdf"
+        title = _caption(50, 100, "Learning Again")
+        _pages_pdf(pdf, title + stream, font="Helvetica-Bold")
+        assert text_key(caption) in read_paper_pdf(pdf).headings
+
+    assert main(command) == 0
+    _, section = _parts(output)
+    texts = [_text(p) for p in section.findall("{*}p")]
+    assert "표 1은 점수를 보여 준다." in texts
+    assert texts[-3:] == ["표 1. 집단별 점수", "집단점수", "끝."]
+
+
+@pytest.mark.parametrize(
+    ("source", "translated"),
+    [
+        ("Table 1 shows the scores.", "표 1은 점수를 보여 준다."),
+        ("Table 1 shows the scores.", "표 1 전체에서 점수를 볼 수 있다."),
+        ("Table 1 and Figure 2 show the scores.", "표 1 및 그림 2 참조"),
+        ("Table 1 Scores by group", "표 2 집단별 점수"),
+    ],
+)
+def test_plain_number_prose_is_not_a_caption(
+    tmp_path: Path, source: str, translated: str
+) -> None:
+    paper = PaperPDF(Bibliography(""))
+
+    assert aligned_table_caption(source, translated, paper) is None
+    command, _ = _plain_caption_inputs(
+        tmp_path, "", f"Learning Again\n{source}\n", f"다시 배우기\n{translated}\n"
+    )
+    assert main(command) == 1
+
+
+def test_plain_number_prose_that_starts_like_the_grid_title_stays_prose() -> None:
+    grid = PaperTable("1", "Results", [["A"]], "")
+    paper = PaperPDF(Bibliography(""), tables={"1": grid})
+    source = "Table 1 results indicate a gain."
+
+    assert (
+        aligned_table_caption(source, "표 1의 결과는 향상을 보여 준다.", paper) is None
+    )
+    assert aligned_table_caption("Table 1 Results", "표 1 결과", paper)
 
 
 def test_caption_in_the_other_column_does_not_claim_a_grid(tmp_path: Path):
