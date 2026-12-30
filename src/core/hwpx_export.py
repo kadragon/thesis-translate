@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from bisect import bisect_left
 from dataclasses import dataclass, replace
-from itertools import chain
+from itertools import accumulate, chain
 from math import ceil
 from typing import TYPE_CHECKING
 from unicodedata import east_asian_width
@@ -22,6 +22,7 @@ from src.core.paper_pdf import (
     follows_references,
     heading_levels,
     is_reference_heading,
+    table_caption,
     text_key,
     translated_table_title,
 )
@@ -739,10 +740,39 @@ def _pdf_entry_end(
     return start
 
 
+def _without_plain_captions(
+    references: list[str], blocks: list[tuple[str, str]], paper: PaperPDF
+) -> list[str]:
+    """Cut "Table 1 Title" and the text after it from the entry it was read into.
+
+    The PDF reader cannot tell this caption from prose, so it does not end the list.
+    """
+    captions = [
+        text_key(source)
+        for source, text in blocks
+        if not table_caption(source) and aligned_table_caption(source, text, paper)
+    ]
+    kept = []
+    for entry in references:
+        words = entry.split()
+        keys = [text_key(word) for word in words]
+        starts = list(accumulate(map(len, keys), initial=0))
+        joined = "".join(keys)
+        found = (joined.find(caption) for caption in captions)
+        cuts = [
+            starts.index(at)
+            for at, caption in zip(found, captions, strict=True)
+            if at in starts and at + len(caption) in starts
+        ]
+        if text := " ".join(words[: min(cuts, default=None)]):
+            kept.append(text)
+    return kept
+
+
 def _place_references(
     blocks: list[tuple[str, str]], paper: PaperPDF
 ) -> Iterator[tuple[str, str, str]]:
-    references = paper.references
+    references = _without_plain_captions(paper.references, blocks, paper)
     start = _reference_start(blocks)
     entries = sorted(map(text_key, references)) if start is not None else []
     matched_until = 0
