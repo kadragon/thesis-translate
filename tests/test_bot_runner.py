@@ -344,6 +344,7 @@ def test_verified_translation_is_exported_and_sent_as_hwpx_then_report(
         assert options["input"] == ""
         assert options["timeout"] == timeout
         assert options["env"]["THESIS_TRANSLATE_PLAIN_LOG"] == "1"
+        assert options["env"]["HWPX_NO_UPDATE_CHECK"] == "1"
         assert options["capture_output"] is True
         assert options["text"] is True
         assert options["check"] is False

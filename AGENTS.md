@@ -61,6 +61,8 @@ Updates (newest first, keep ~5).
 
 ## Updates
 
+- 2026-12-30: HWPX export accepts "Table 1 Title" (no separator) as a caption when the aligned
+  block is "표 1 제목"; a Korean sentence stays prose. `extract` does not use this rule.
 - 2026-12-25: References come from the tag tree in tag order, also from lists (`L` > `LI`)
   and from a column that starts above the heading; "Supporting Information" ends them.
 - 2026-12-10: `extract` drops edge lines repeated across pages and text inside detected
@@ -76,5 +78,3 @@ Updates (newest first, keep ~5).
   inside parenthetical citations.
 - 2026-11-16: `terms-check` with no files checks verify's term files: `--source SRC` adds
   `<stem>_terms.json` to the glossary (`THESIS_TRANSLATE_GLOSSARY` honored); missing defaults skipped.
-- 2026-11-15: `terms-check FILE...` lists entries `load_terms` drops (same term, case-insensitive):
-  a different translation is a conflict (exit 1), the same one a duplicate (INFO). Read-only.

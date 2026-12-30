@@ -22,7 +22,6 @@ from src.core.paper_pdf import (
     follows_references,
     heading_levels,
     is_reference_heading,
-    table_caption,
     text_key,
     translated_table_title,
 )
@@ -484,7 +483,7 @@ def _front_info(
 
 
 def prepare_translated_tables(
-    raw: object, paper: PaperPDF, source: list[str]
+    raw: object, paper: PaperPDF, blocks: list[tuple[str, str]]
 ) -> tuple[dict[str, PaperTable], list[str]]:
     """Check translated table JSON against the PDF grids and source captions.
 
@@ -498,7 +497,11 @@ def prepare_translated_tables(
         number: _translated_table(number, values, paper.tables.get(number))
         for number, values in raw.items()
     }
-    captions = {match[1] for item in source if (match := table_caption(item))}
+    captions = {
+        match[1]
+        for source, text in blocks
+        if (match := aligned_table_caption(source, text, paper))
+    }
     extras = tables.keys() - paper.tables.keys() - captions
     if extras:
         msg = f"원문에서 표 번호를 확인할 수 없습니다. {', '.join(sorted(extras))}"
@@ -630,14 +633,14 @@ def _table_at(
     return _table_with_translation(original, extra or original, title), original
 
 
-def _citation_start(blocks: list[tuple[str, str]]) -> int:
+def _citation_start(blocks: list[tuple[str, str]], paper: PaperPDF) -> int:
     """Only the closing source blocks describe the paper itself."""
     start = len(blocks)
     while start and _SOURCE_LINE.match(blocks[start - 1][1]):
         start -= 1
     if 0 < start < len(blocks) and TABLE_NOTE.fullmatch(blocks[start][0]):
-        before = blocks[start - 1][0]
-        if table_caption(before) or TABLE_NOTE.fullmatch(before):
+        before = blocks[start - 1]
+        if aligned_table_caption(*before, paper) or TABLE_NOTE.fullmatch(before[0]):
             return start + 1
     return start
 
@@ -737,8 +740,9 @@ def _pdf_entry_end(
 
 
 def _place_references(
-    blocks: list[tuple[str, str]], references: list[str]
+    blocks: list[tuple[str, str]], paper: PaperPDF
 ) -> Iterator[tuple[str, str, str]]:
+    references = paper.references
     start = _reference_start(blocks)
     entries = sorted(map(text_key, references)) if start is not None else []
     matched_until = 0
@@ -748,7 +752,7 @@ def _place_references(
             heading = source
             yield from _reference_blocks("References", references)
             continue
-        if follows_references(source):
+        if follows_references(source) or aligned_table_caption(source, text, paper):
             heading = ""
         if heading and _NUMBERED_MARKUP.match(source):
             heading = source
@@ -774,9 +778,12 @@ def _main_blocks(
 ) -> Iterator[tuple[str, str, str]]:
     primary_seen = False
     abstract = ""
-    placed = list(_place_references(blocks, paper.references))
+    placed = list(_place_references(blocks, paper))
     levels = heading_levels(
-        ["" if role else source for source, _, role in placed],
+        [
+            "" if role or aligned_table_caption(source, text, paper) else source
+            for source, text, role in placed
+        ],
         paper.bibliography.chapter,
         paper.headings,
         tagged=paper.tagged_headings,
@@ -876,7 +883,7 @@ def build_hwpx(
     translated_on: date,
 ) -> bytes:
     """Apply the academic template without rewriting the aligned input files."""
-    citation_start = _citation_start(blocks)
+    citation_start = _citation_start(blocks, paper)
     citations = [text for _, text in blocks[citation_start:]]
     blocks = blocks[:citation_start]
     info, title_index = _front_info(

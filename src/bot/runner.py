@@ -536,7 +536,8 @@ class ClaudeRunner:
             capture_output=True,
             text=True,
             timeout=timeout,
-            env={**place.env, PLAIN_LOG_ENV: "1"},
+            # python-hwpx prints its update notice into the output the bot relays.
+            env={**place.env, PLAIN_LOG_ENV: "1", "HWPX_NO_UPDATE_CHECK": "1"},
             check=False,
             **place.ids,
         )

@@ -63,6 +63,9 @@ TABLE_CAPTION = re.compile(
 _SPACED_CAPTION = re.compile(
     rf"{_TABLE_PREFIX}(\d+(?:{_NUMBER_PART})+)\s+(.+)$", re.IGNORECASE
 )
+# Prose looks the same ("Table 1 shows ..."), so only a translation can confirm it.
+_PLAIN_CAPTION = re.compile(rf"{_TABLE_PREFIX}(\d+)\s+(.+)$", re.IGNORECASE)
+_KOREAN_SENTENCE = re.compile(r"다[.)]*$")
 # A mark after the caption, or in place of it: "Table 1. Results (continued)". The
 # words also end plain titles, so a mark needs brackets or a separator before it,
 # and a noun ("treatment continuation") needs brackets.
@@ -214,32 +217,38 @@ def translated_table_title(text: str, number: str) -> str:
         rf"{_TABLE_PREFIX}{label}-\s*", text.replace("\u2013", "-"), re.IGNORECASE
     ):
         return text[match.end() :]
-    caption = table_caption(text)
+    caption = table_caption(text) or _PLAIN_CAPTION.fullmatch(text)
     return (caption[2] or "") if caption else text
 
 
 def aligned_table_caption(
     source: str, translation: str, paper: PaperPDF
 ) -> re.Match[str] | None:
-    """Distinguish "Table 3.1 Descriptive statistics" from "Table 3.1 shows ..."."""
+    """Distinguish "Table 1 Descriptive statistics" from "Table 1 shows ..."."""
     if match := TABLE_CAPTION.fullmatch(source):
         return match
-    if not (match := _SPACED_CAPTION.fullmatch(source)):
+    compound = _SPACED_CAPTION.fullmatch(source)
+    match = compound or _PLAIN_CAPTION.fullmatch(source)
+    if not match:
         return None
     # The PDF grid records only the first line of a wrapped caption.
     grid = paper.tables.get(match[1])
     if grid and (title := _title(grid.caption)):
-        return match if _title(match[2]).startswith(title) else None
-    # Without a grid, a matching translated label keeps the --tables fallback.
+        if not _title(match[2]).startswith(title):
+            return None
+        if compound:
+            return match
+    # Otherwise the translated label decides, so --tables works without a grid.
     # In prose a Korean particle normally follows the number ("표 3.1에서").
     if _JOINT_REFERENCE.match(match[2]):
         return None
     translated = table_caption(translation)
-    if translated and translated[1].replace("\u2013", "-") == match[1].replace(
-        "\u2013", "-"
-    ):
-        return match
-    return None
+    if not translated and not _KOREAN_SENTENCE.search(translation):
+        translated = _PLAIN_CAPTION.fullmatch(translation)
+    same_number = translated and (
+        translated[1].replace("\u2013", "-") == match[1].replace("\u2013", "-")
+    )
+    return match if same_number else None
 
 
 def _info(pdf: pdfplumber.PDF) -> dict[str, str]:
