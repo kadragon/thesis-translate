@@ -2592,8 +2592,9 @@ def test_plain_number_caption(tmp_path: Path, place: str, translated: str) -> No
         assert texts[texts.index("참고문헌") + 1 : -3] == [entry]
 
 
-def test_plain_caption_inside_the_reference_list(tmp_path: Path) -> None:
-    first = "Adams, K. (2019). Teaching. Journal, 2(1), 4."
+@pytest.mark.parametrize("url", ["", " https://doi.org/10.1234/example"])
+def test_plain_caption_inside_the_reference_list(tmp_path: Path, url: str) -> None:
+    first = f"Adams, K. (2019). Teaching. Journal, 2(1), 4.{url}"
     second = "Smith, J. (2020). Learning. Journal, 1(2), 3."
     lines = ["References", first, "Table 1 Scores", "by group", "Group A", second]
     stream = "".join(
@@ -2611,7 +2612,10 @@ def test_plain_caption_inside_the_reference_list(tmp_path: Path) -> None:
     assert main(command) == 0
     _, section = _parts(output)
     texts = [_text(p) for p in section.findall("{*}p")]
-    assert texts[texts.index("참고문헌") + 1 :] == [first, second]
+    start = texts.index("참고문헌") + 1
+    # The reader also takes a DOI on the first page for the paper's own URL.
+    source_url = [f"출처 URL {url}"] if url else []
+    assert texts[start:] == [first, second, *source_url]
 
 
 @pytest.mark.parametrize(
@@ -2622,6 +2626,7 @@ def test_plain_caption_inside_the_reference_list(tmp_path: Path) -> None:
         ("Table 1 shows the scores.[12]", "표 1 전체에서 점수를 볼 수 있다.[12]"),
         ("Table 1 shows the scores [1, 2].", "표 1 전체에서 점수를 볼 수 있다 [1, 2]."),
         ("Table 1 shows the scores.3,4", "표 1 전체에서 점수를 볼 수 있다.3,4"),
+        ("Table 1 shows the scores.3, 4", "표 1 전체에서 점수를 볼 수 있다.3, 4"),
         ("Table 1 shows the scores.\u00b9", "표 1 전체에서 점수를 볼 수 있다.\u00b9"),
         (
             "Table 1 shows the scores (Smith, 2020).",
