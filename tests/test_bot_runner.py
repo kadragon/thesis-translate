@@ -136,7 +136,7 @@ def test_repo_code_config_and_secrets_are_denied(rule):
 def test_allowlist_python_entries_are_the_only_arbitrary_code_paths():
     # The skill's UTF-8 bulk edits and kr-style audit need Python; the container
     # is the sandbox for that (docs/architecture.md). Nothing else runs freely.
-    bash = {tool for tool in ALLOWED_TOOLS if tool.startswith("Bash(")}
+    bash = {tool for tool in ALLOWED_TOOLS if tool.startswith("Bash")}
 
     assert bash == {
         "Bash(uv run thesis-translate:*)",
