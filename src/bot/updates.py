@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import sqlite3
+import time
 from contextlib import closing, contextmanager
 from typing import TYPE_CHECKING, Any
 
@@ -15,11 +16,23 @@ logger = logging.getLogger(__name__)
 
 
 class UpdateJournal:
-    """Commit a message locator before dispatch. Clear it only on success."""
+    """Keep the message locator until both dispatch and acknowledgement succeed."""
 
     def __init__(self, db: sqlite3.Connection, bot: str) -> None:
         self.db = db
         self.bot = bot
+        self.last_update = time.monotonic()
+        self._completed: set[int] = set()
+
+    def seen(self, update_id: int) -> bool:
+        return (
+            self.db.execute(
+                """SELECT 1 FROM updates WHERE bot = ? AND update_id = ?
+               AND received >= unixepoch('now', '-2 days')""",
+                (self.bot, update_id),
+            ).fetchone()
+            is not None
+        )
 
     def claim(self, update_id: int, message: dict[str, Any]) -> bool:
         with self.db:
@@ -36,12 +49,21 @@ class UpdateJournal:
         return result.rowcount == 1
 
     def complete(self, update_id: int) -> None:
+        self._completed.add(update_id)
+
+    def confirm(self, offset: int) -> None:
+        # Only clear this process's successes. A previous process may have
+        # stopped after enqueueing but before its worker ran the job.
+        confirmed = {i for i in self._completed if i < offset}
+        if not confirmed:
+            return
         with self.db:
-            self.db.execute(
+            self.db.executemany(
                 """UPDATE updates SET chat_id = NULL, message_id = NULL
                    WHERE bot = ? AND update_id = ?""",
-                (self.bot, update_id),
+                ((self.bot, i) for i in confirmed),
             )
+        self._completed.difference_update(confirmed)
 
 
 @contextmanager

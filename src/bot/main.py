@@ -36,6 +36,8 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 POLL_TIMEOUT_SECONDS = 30
+# Telegram may restart the ID sequence after a week without updates.
+OFFSET_LIFETIME_SECONDS = 2 * 24 * 60 * 60
 JOBS_DIR = Path("/jobs")
 # Root-owned ~/.claude template (settings, plugins) built into the image.
 HOME_TEMPLATE = Path("/opt/claude-home")
@@ -127,7 +129,13 @@ def poll_once(  # noqa: PLR0913, PLR0917 - glossary wiring is optional
     journal: UpdateJournal,
 ) -> int | None:
     """Advance only after dispatch or a durable record of uncertain work."""
+    if time.monotonic() - journal.last_update >= OFFSET_LIFETIME_SECONDS:
+        offset = None
     updates = client.get_updates(offset, POLL_TIMEOUT_SECONDS)
+    if offset is not None:
+        journal.confirm(offset)
+    if updates:
+        journal.last_update = time.monotonic()
     for update in sorted(updates, key=lambda item: item["update_id"]):
         update_id = update["update_id"]
         if offset is not None and update_id < offset:

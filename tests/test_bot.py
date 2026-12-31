@@ -62,10 +62,15 @@ class FakeClient:
 
 class FakeIntake:
     def __init__(self):
+        self.prepared: list[tuple[int, dict]] = []
         self.accepted: list[tuple[int, dict]] = []
 
-    def accept(self, chat_id, document):
-        self.accepted.append((chat_id, document))
+    def prepare(self, chat_id, document):
+        self.prepared.append((chat_id, document))
+        return Mock(chat_id=chat_id, document=document), None
+
+    def accept(self, job, _pages):
+        self.accepted.append((job.chat_id, job.document))
         return "접수"
 
 
@@ -88,6 +93,7 @@ def test_non_allowlisted_chat_gets_no_reply_and_no_download(journal):
     client, intake = _handle(journal, _doc_update(999))
 
     assert client.sent == []
+    assert intake.prepared == []
     assert intake.accepted == []
 
 
@@ -112,6 +118,7 @@ def test_non_pdf_document_is_rejected(journal):
         journal, _doc_update(OWNER, file_name="a.docx", mime_type="application/msword")
     )
 
+    assert intake.prepared == []
     assert intake.accepted == []
     assert client.sent == [(OWNER, NOT_PDF)]
 
@@ -121,6 +128,7 @@ def test_pdf_over_download_limit_is_rejected_before_download(journal):
         journal, _doc_update(OWNER, file_size=MAX_DOWNLOAD_BYTES + 1)
     )
 
+    assert intake.prepared == []
     assert intake.accepted == []
     assert client.sent == [(OWNER, TOO_LARGE)]
 
@@ -505,7 +513,7 @@ def test_truncated_pdf_download_is_discarded(tmp_path):
         patch.object(client, "get_file", return_value="documents/a.pdf"),
         patch("src.bot.telegram_api.urlopen", return_value=_pdf_response(12000)),
     ):
-        reply = intake.accept(OWNER, {"file_id": "F1", "file_name": "a.pdf"})
+        reply = intake.prepare(OWNER, {"file_id": "F1", "file_name": "a.pdf"})
 
     assert reply == DOWNLOAD_FAILED
     assert queue.pending() == []
@@ -590,10 +598,10 @@ def test_main_refuses_to_start_when_hardening_fails():
 
 def test_poll_once_survives_a_failing_update_and_still_advances(journal):
     class BoomIntake(FakeIntake):
-        def accept(self, chat_id, document):
-            if document["file_name"] == "boom.pdf":
-                raise KeyError(document["file_name"])
-            return super().accept(chat_id, document)
+        def accept(self, job, pages):
+            if job.document["file_name"] == "boom.pdf":
+                raise KeyError(job.document["file_name"])
+            return super().accept(job, pages)
 
     client = FakeClient(
         [_doc_update(OWNER, 5, file_name="boom.pdf"), _doc_update(OWNER, 6)]
@@ -829,7 +837,9 @@ def test_failed_update_keeps_locator_only_and_does_not_replay(tmp_path):
         open_journal(inbox, "test_bot") as log,
         patch.object(client, "send_message", side_effect=[TimeoutError, None]),
     ):
-        assert poll_once(client, ALLOWED, intake, None, journal=log) == 43 + 1
+        offset = poll_once(client, ALLOWED, intake, None, journal=log)
+        assert offset == 43 + 1
+        assert poll_once(client, ALLOWED, intake, offset, journal=log) == offset
     with open_journal(inbox, "test_bot") as log:
         poll_once(client, ALLOWED, intake, None, journal=log)
         rows = log.db.execute(
@@ -847,7 +857,7 @@ def test_download_failure_does_not_multiply_get_file_retries(tmp_path):
         TelegramClient("t0k"), queue, inbox=tmp_path / "inbox", workdir=tmp_path
     )
     with patch("src.bot.telegram_api.urlopen", side_effect=TimeoutError) as request:
-        assert intake.accept(OWNER, {"file_id": "F1"}) == DOWNLOAD_FAILED
+        assert intake.prepare(OWNER, {"file_id": "F1"}) == DOWNLOAD_FAILED
     assert request.call_count == 2  # noqa: PLR2004 - getFile retries once
     assert queue.pending() == []
 
@@ -874,3 +884,68 @@ def test_old_receipts_do_not_block_reused_ids_after_inactivity(journal):
     journal.complete(42)
     journal.db.execute("UPDATE updates SET received = unixepoch('now', '-8 days')")
     assert journal.claim(42, update["message"])
+
+
+def test_long_idle_poll_accepts_lower_update_id(journal):
+    client, intake = FakeClient([_doc_update(OWNER, 900000)]), FakeIntake()
+    offset = poll_once(client, ALLOWED, intake, None, journal=journal)
+    client.updates = [_doc_update(OWNER, 500)]
+    with patch("time.monotonic", return_value=float("inf")):
+        assert poll_once(client, ALLOWED, intake, offset, journal=journal) == 500 + 1
+    assert client.offsets == [None, None]
+    assert len(intake.accepted) == len(client.offsets)
+
+
+def test_restart_before_ack_reports_queued_update(tmp_path, caplog):
+    inbox = tmp_path / "inbox"
+    client, intake = FakeClient([_doc_update(OWNER, 42)]), FakeIntake()
+    with open_journal(inbox, "test_bot") as journal:
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    with open_journal(inbox, "test_bot") as journal:
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    assert "업데이트 42" in caplog.text
+    assert len(intake.accepted) == 1
+
+
+def test_restart_during_download_allows_safe_redelivery(tmp_path):
+    inbox = tmp_path / "inbox"
+    queue = JobQueue(lambda _job: None)
+    client = FakeClient([_doc_update(OWNER, 42)])
+    download = Mock()
+    intake = Intake(
+        download, queue, inbox=inbox, workdir=tmp_path, count_pages=lambda _: None
+    )
+
+    def interrupt(_, dest):
+        dest.write_bytes(b"partial")
+        raise KeyboardInterrupt
+
+    download.download_file.side_effect = interrupt
+    with open_journal(inbox, "test_bot") as journal, pytest.raises(KeyboardInterrupt):
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    assert not queue.pending()
+    download.download_file.side_effect = lambda _, dest: dest.write_bytes(b"%PDF-")
+    with open_journal(inbox, "test_bot") as journal:
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    assert len(queue.pending()) == 1
+    assert queue.pending()[0].pdf_path.read_bytes() == b"%PDF-"
+    assert len(client.sent) == 1
+
+
+def test_failed_receipt_write_discards_only_unqueued_download(tmp_path, journal):
+    inbox = tmp_path / "inbox"
+    existing = inbox / "paper.pdf"
+    existing.write_bytes(b"existing")
+    queue = JobQueue(lambda _job: None)
+    client = FakeClient([_doc_update(OWNER, 42)])
+    download = Mock()
+    download.download_file.side_effect = lambda _, dest: dest.write_bytes(b"%PDF-")
+    intake = Intake(
+        download, queue, inbox=inbox, workdir=tmp_path, count_pages=lambda _: None
+    )
+    with patch.object(journal, "claim", side_effect=OSError), pytest.raises(OSError):
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    assert not queue.pending()
+    assert list(inbox.glob("*.pdf")) == [existing]
+    assert existing.read_bytes() == b"existing"

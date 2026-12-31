@@ -128,8 +128,10 @@ class Intake:
         self._outputs = outputs
         self._count_pages = count_pages
 
-    def accept(self, chat_id: int, document: dict[str, Any]) -> str:
-        """Return the reply text for the user."""
+    def prepare(
+        self, chat_id: int, document: dict[str, Any]
+    ) -> tuple[Job, int | None] | str:
+        """Download and validate before claiming an update for dispatch."""
         file_name = document.get("file_name") or "논문.pdf"
         job_id = self._new_id()
         stem = self._free_stem(sanitize_stem(file_name), job_id)
@@ -152,10 +154,17 @@ class Intake:
         if not is_pdf:
             pdf_path.unlink()
             return NOT_PDF_CONTENT
-        pages = self._count_pages(pdf_path)
-        position = self._queue.put(Job(job_id, chat_id, file_name, stem, pdf_path))
-        logger.info("작업 %s 접수: %s (%d번째, %s쪽)", job_id, stem, position, pages)
-        received = f"{file_name} 파일을 받았습니다.{_estimate(pages)}"
+        return Job(job_id, chat_id, file_name, stem, pdf_path), self._count_pages(
+            pdf_path
+        )
+
+    def accept(self, job: Job, pages: int | None) -> str:
+        """Enqueue a prepared job once the receipt is durable."""
+        position = self._queue.put(job)
+        logger.info(
+            "작업 %s 접수: %s (%d번째, %s쪽)", job.job_id, job.stem, position, pages
+        )
+        received = f"{job.file_name} 파일을 받았습니다.{_estimate(pages)}"
         if position == 1:
             return f"{received} 바로 번역을 시작합니다."
         return (

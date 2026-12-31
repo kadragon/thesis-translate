@@ -48,9 +48,12 @@ Telegram ──long poll──▶ src/bot (receive, allowlist, queue)
 
 - **Transport**: long polling (`getUpdates`); no public endpoint or webhook needed.
   `poll_once` processes each batch in ID order, skipping IDs below the offset.
-  After the allowlist gate, a SQLite receipt keyed by bot username and update ID
-  commits before any download, queue insertion, glossary edit or reply. A repeated
-  ID is skipped even on restart with the same inbox. A receipt write failure
+  After two idle days the next poll omits the offset so that a new ID sequence
+  after a week of inactivity can start lower. After the allowlist gate, the bot
+  checks SQLite for the bot username and update ID before downloading. It commits
+  a receipt after preparation and before any enqueue, glossary edit or reply.
+  An interrupted download can be redelivered. A claimed ID is skipped even on
+  restart with the same inbox. A receipt write failure
   aborts the poll without advancing its caller's offset. A handler exception
   leaves the message locator for manual review and later updates can proceed.
   Only the file transfer retries once on transient errors, independently of

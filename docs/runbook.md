@@ -214,7 +214,10 @@ outputs and glossary before asking for a fresh message. An interrupted handler
 may have completed its work, even when its reply failed. The bot never
 automatically repeats that handler. For an allowlisted message the bot records
 its chat and message IDs in `inbox/.telegram/updates.sqlite3` before dispatch.
-Success clears both IDs. To locate unresolved messages, run this read-only
+The same process clears both IDs after successful handling and a successful
+poll with a higher offset. A restart before that poll leaves a warning even
+if the job succeeded. An interruption during download leaves the update
+eligible for redelivery. To locate unresolved messages, run this read-only
 query on that database in the bot's private environment.
 
 ```sql
