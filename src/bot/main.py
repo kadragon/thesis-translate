@@ -21,7 +21,8 @@ from src.bot.intake import Intake
 from src.bot.jobs import JobQueue
 from src.bot.runner import ClaudeRunner
 from src.bot.telegram_api import TelegramClient
-from src.bot.workspace import Isolation
+from src.bot.updates import open_journal
+from src.bot.workspace import SHARED_TMP_DIRS, Isolation
 from src.utils.rich_logging import configure_logging
 
 if TYPE_CHECKING:
@@ -30,10 +31,13 @@ if TYPE_CHECKING:
 
     from src.bot.config import BotConfig
     from src.bot.handler import Acceptor
+    from src.bot.updates import UpdateJournal
 
 logger = logging.getLogger(__name__)
 
 POLL_TIMEOUT_SECONDS = 30
+# Telegram may restart the ID sequence after a week without updates.
+OFFSET_LIFETIME_SECONDS = 2 * 24 * 60 * 60
 JOBS_DIR = Path("/jobs")
 # Root-owned ~/.claude template (settings, plugins) built into the image.
 HOME_TEMPLATE = Path("/opt/claude-home")
@@ -68,6 +72,7 @@ def disable_dumpable(
 def build_isolation(  # noqa: PLR0913 - keyword-only test seams
     workdir: Path,
     *,
+    shared_tmp: tuple[Path, ...],
     euid: int | None = None,
     jobs_dir: Path = JOBS_DIR,
     home_template: Path = HOME_TEMPLATE,
@@ -97,6 +102,7 @@ def build_isolation(  # noqa: PLR0913 - keyword-only test seams
         raise FileNotFoundError(msg)
     isolation = Isolation(
         app_dir=workdir,
+        shared_tmp=shared_tmp,
         jobs_dir=jobs_dir,
         outputs_dir=workdir / "outputs",
         home_template=home_template,
@@ -119,16 +125,27 @@ def poll_once(  # noqa: PLR0913, PLR0917 - glossary wiring is optional
     offset: int | None,
     glossary: Glossary | None = None,
     bot_username: str | None = None,
+    *,
+    journal: UpdateJournal,
 ) -> int | None:
-    """Fetch one batch, handle each update, and return the next offset."""
-    for update in client.get_updates(offset, POLL_TIMEOUT_SECONDS):
-        # Advance first: a failing update is logged and skipped, never replayed
-        # (a replay would queue the same PDF again).
-        offset = update["update_id"] + 1
-        try:
-            handle_update(update, allowed, client, intake, glossary, bot_username)
-        except Exception:
-            logger.exception("업데이트 %s 처리 실패", update.get("update_id"))
+    """Advance only after dispatch or a durable record of uncertain work."""
+    if time.monotonic() - journal.last_update >= OFFSET_LIFETIME_SECONDS:
+        offset = None
+    updates = client.get_updates(offset, POLL_TIMEOUT_SECONDS)
+    if offset is not None:
+        journal.confirm(offset)
+    for update in sorted(updates, key=lambda item: item["update_id"]):
+        update_id = update["update_id"]
+        if offset is not None and update_id < offset:
+            continue
+        handle_update(
+            update, allowed, client, intake, glossary, bot_username, journal=journal
+        )
+        offset = update_id + 1
+    # Publish freshness only with a successful batch. On failure the caller
+    # still holds the previous offset, which may belong to an expired sequence.
+    if updates:
+        journal.last_update = time.monotonic()
     return offset
 
 
@@ -149,7 +166,9 @@ def main(env: Mapping[str, str] | None = None) -> int:
     # One instance, so Telegram edits and per-job snapshots share its lock.
     glossary = Glossary(Path.cwd() / "glossary.json")
     try:
-        isolation = build_isolation(Path.cwd(), glossary=glossary)
+        isolation = build_isolation(
+            Path.cwd(), shared_tmp=SHARED_TMP_DIRS, glossary=glossary
+        )
     except FileNotFoundError as exc:
         logger.error("작업 격리를 준비하지 못해 시작하지 않습니다: %s", exc)  # noqa: TRY400
         return 1
@@ -227,21 +246,23 @@ def _serve(  # pragma: no cover - network loop
     # SIGTERM may land anywhere, including the retry sleep; stop cleanly either way.
     with contextlib.suppress(KeyboardInterrupt):
         bot_username = _bot_username(client)
-        while True:
-            try:
-                offset = poll_once(
-                    client,
-                    config.allowed_chat_ids,
-                    intake,
-                    offset,
-                    glossary,
-                    bot_username,
-                )
-            except Exception as exc:
-                failures.record(exc)
-                time.sleep(RETRY_DELAY_SECONDS)
-            else:
-                failures.reset()
+        with open_journal(workdir / "inbox", bot_username) as journal:
+            while True:
+                try:
+                    offset = poll_once(
+                        client,
+                        config.allowed_chat_ids,
+                        intake,
+                        offset,
+                        glossary,
+                        bot_username,
+                        journal=journal,
+                    )
+                except Exception as exc:
+                    failures.record(exc)
+                    time.sleep(RETRY_DELAY_SECONDS)
+                else:
+                    failures.reset()
     logger.info("봇을 종료합니다.")
 
 

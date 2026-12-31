@@ -61,6 +61,9 @@ Updates (newest first, keep ~5).
 
 ## Updates
 
+- 2026-12-31: Bot cleanup requires explicit shared temp paths. Telegram dispatch records
+  allowlisted update IDs under `inbox/.telegram/` before side effects. Check unresolved
+  messages manually (see `docs/runbook.md`) rather than retrying a whole handler.
 - 2026-12-30: HWPX export accepts "Table 1 Title" (no separator) as a caption when the aligned
   block is "표 1 제목"; a Korean sentence stays prose. `extract` does not use this rule.
 - 2026-12-25: References come from the tag tree in tag order, also from lists (`L` > `LI`)

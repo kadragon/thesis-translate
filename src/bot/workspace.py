@@ -83,10 +83,10 @@ class Isolation:
         jobs_dir: Path,
         outputs_dir: Path,
         home_template: Path,
+        shared_tmp: Iterable[Path],
         first_uid: int = FIRST_JOB_UID,
         chown: Callable[..., None] = os.chown,
         kill_strays: Callable[[int], int] | None = None,
-        shared_tmp: Iterable[Path] = SHARED_TMP_DIRS,
         glossary: Glossary | None = None,
     ) -> None:
         self.app_dir = app_dir

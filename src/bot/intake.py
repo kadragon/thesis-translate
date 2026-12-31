@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
 from src.bot.jobs import Job
@@ -127,16 +128,17 @@ class Intake:
         self._outputs = outputs
         self._count_pages = count_pages
 
-    def accept(self, chat_id: int, document: dict[str, Any]) -> str:
-        """Return the reply text for the user."""
+    def prepare(
+        self, chat_id: int, document: dict[str, Any]
+    ) -> tuple[Job, int | None] | str:
+        """Download and validate before claiming an update for dispatch."""
         file_name = document.get("file_name") or "논문.pdf"
         job_id = self._new_id()
         stem = self._free_stem(sanitize_stem(file_name), job_id)
         self._inbox.mkdir(parents=True, exist_ok=True)
         pdf_path = self._inbox / f"{stem}.pdf"
         try:
-            remote = self._downloader.get_file(document["file_id"])
-            self._downloader.download_file(remote, pdf_path)
+            self._download(document["file_id"], pdf_path)
         except (
             OSError,
             RuntimeError,
@@ -152,16 +154,43 @@ class Intake:
         if not is_pdf:
             pdf_path.unlink()
             return NOT_PDF_CONTENT
-        pages = self._count_pages(pdf_path)
-        position = self._queue.put(Job(job_id, chat_id, file_name, stem, pdf_path))
-        logger.info("작업 %s 접수: %s (%d번째, %s쪽)", job_id, stem, position, pages)
-        received = f"{file_name} 파일을 받았습니다.{_estimate(pages)}"
+        return Job(job_id, chat_id, file_name, stem, pdf_path), self._count_pages(
+            pdf_path
+        )
+
+    def accept(self, job: Job, pages: int | None) -> str:
+        """Enqueue a prepared job once the receipt is durable."""
+        position = self._queue.put(job)
+        logger.info(
+            "작업 %s 접수: %s (%d번째, %s쪽)", job.job_id, job.stem, position, pages
+        )
+        received = f"{job.file_name} 파일을 받았습니다.{_estimate(pages)}"
         if position == 1:
             return f"{received} 바로 번역을 시작합니다."
         return (
             f"{received} 앞에 {position - 1}건이 있어 "
             "차례가 되면 번역을 시작하고 알려 드립니다."
         )
+
+    def _download(self, file_id: str, dest: Path) -> None:
+        # Only the read-only file requests are safe to repeat. A lost receipt
+        # after queue.put must never send the update back through accept().
+        remote = self._downloader.get_file(file_id)
+        try:
+            self._downloader.download_file(remote, dest)
+        except (
+            ConnectionError,
+            TimeoutError,
+            URLError,
+            http.client.HTTPException,
+        ) as exc:
+            if (
+                isinstance(exc, HTTPError)
+                and exc.code < http.HTTPStatus.INTERNAL_SERVER_ERROR
+            ):
+                raise
+            dest.unlink(missing_ok=True)
+            self._downloader.download_file(remote, dest)
 
     def _free_stem(self, stem: str, job_id: str) -> str:
         suffixes = _SHARED_SUFFIXES if self._outputs is None else _TEXT_SUFFIXES

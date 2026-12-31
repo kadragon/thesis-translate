@@ -70,6 +70,11 @@ def _intake(  # noqa: PLR0913, PLR0917 - test helper defaults
     return intake, queue
 
 
+def _accept(intake, document):
+    prepared = intake.prepare(OWNER, document)
+    return prepared if isinstance(prepared, str) else intake.accept(*prepared)
+
+
 def _doc(name="Lacy 2022.pdf"):
     return {"file_id": "F1", "file_name": name, "mime_type": "application/pdf"}
 
@@ -97,7 +102,7 @@ def test_sanitize_stem(file_name, stem):
 def test_accept_downloads_to_inbox_and_enqueues(tmp_path):
     intake, queue = _intake(tmp_path)
 
-    reply = intake.accept(OWNER, _doc())
+    reply = _accept(intake, _doc())
 
     pdf = tmp_path / "inbox" / "Lacy 2022.pdf"
     assert pdf.read_bytes() == PDF_BYTES
@@ -110,9 +115,9 @@ def test_accept_downloads_to_inbox_and_enqueues(tmp_path):
 
 def test_second_job_reply_says_how_many_are_ahead(tmp_path):
     intake, _ = _intake(tmp_path)
-    intake.accept(OWNER, _doc("a.pdf"))
+    _accept(intake, _doc("a.pdf"))
 
-    reply = intake.accept(OWNER, _doc("b.pdf"))
+    reply = _accept(intake, _doc("b.pdf"))
 
     assert "앞에 1건" in reply
     assert "알려 드립니다" in reply
@@ -121,7 +126,7 @@ def test_second_job_reply_says_how_many_are_ahead(tmp_path):
 def test_reply_gives_page_count_and_time_range(tmp_path):
     intake, _ = _intake(tmp_path, pages=8)
 
-    reply = intake.accept(OWNER, _doc())
+    reply = _accept(intake, _doc())
 
     assert "8쪽" in reply
     assert "약 3~8분" in reply
@@ -130,7 +135,7 @@ def test_reply_gives_page_count_and_time_range(tmp_path):
 def test_reply_omits_estimate_when_page_count_is_unknown(tmp_path):
     intake, _ = _intake(tmp_path, pages=None)
 
-    reply = intake.accept(OWNER, _doc())
+    reply = _accept(intake, _doc())
 
     assert "쪽" not in reply
     assert "분" not in reply.replace("분량", "")
@@ -205,7 +210,7 @@ def test_count_pages_returns_none_when_unknown(tmp_path, monkeypatch, outcome):
 def test_non_pdf_content_is_deleted_and_not_queued(tmp_path):
     intake, queue = _intake(tmp_path, FakeDownloader(content=b"PK\x03\x04 zip"))
 
-    reply = intake.accept(OWNER, _doc())
+    reply = _accept(intake, _doc())
 
     assert reply == NOT_PDF_CONTENT
     assert queue.pending() == []
@@ -216,7 +221,7 @@ def test_non_pdf_content_is_deleted_and_not_queued(tmp_path):
 def test_download_failure_replies_and_queues_nothing(tmp_path, error):
     intake, queue = _intake(tmp_path, FakeDownloader(error=error))
 
-    assert intake.accept(OWNER, _doc()) == DOWNLOAD_FAILED
+    assert _accept(intake, _doc()) == DOWNLOAD_FAILED
     assert queue.pending() == []
 
 
@@ -224,7 +229,7 @@ def test_existing_outputs_get_job_id_suffix_instead_of_overwrite(tmp_path):
     (tmp_path / "Lacy 2022_en.txt").write_text("hand cleanup", encoding="utf-8")
     intake, queue = _intake(tmp_path)
 
-    intake.accept(OWNER, _doc())
+    _accept(intake, _doc())
 
     assert queue.pending()[0].stem == "Lacy 2022_j1"
     assert (tmp_path / "inbox" / "Lacy 2022_j1.pdf").exists()
@@ -240,7 +245,7 @@ def test_shared_intake_reserves_existing_paper_files(tmp_path, suffix):
     existing.write_bytes(b"saved")
     intake, queue = _intake(tmp_path)
 
-    intake.accept(OWNER, _doc())
+    _accept(intake, _doc())
 
     assert queue.pending()[0].stem == "Lacy 2022_j1"
     assert existing.read_bytes() == b"saved"
@@ -253,7 +258,7 @@ def test_intake_skips_occupied_job_suffix(tmp_path):
         (inbox / f"{stem}.pdf").write_bytes(b"saved")
     intake, queue = _intake(tmp_path)
 
-    intake.accept(OWNER, _doc())
+    _accept(intake, _doc())
 
     assert (inbox / "Lacy 2022_j1.pdf").read_bytes() == b"saved"
     assert queue.pending()[0].pdf_path.read_bytes() == PDF_BYTES
@@ -264,7 +269,7 @@ def test_isolated_intake_ignores_unrelated_shared_export(tmp_path):
     (tmp_path / "Lacy 2022_ko.hwpx").write_bytes(b"saved")
     intake, queue = _intake(tmp_path, outputs=tmp_path / "outputs")
 
-    intake.accept(OWNER, _doc())
+    _accept(intake, _doc())
 
     assert queue.pending()[0].stem == "Lacy 2022"
 
@@ -272,8 +277,8 @@ def test_isolated_intake_ignores_unrelated_shared_export(tmp_path):
 def test_same_name_twice_in_queue_gets_distinct_stems(tmp_path):
     intake, queue = _intake(tmp_path)
 
-    intake.accept(OWNER, _doc())
-    intake.accept(OWNER, _doc())
+    _accept(intake, _doc())
+    _accept(intake, _doc())
 
     assert [job.stem for job in queue.pending()] == ["Lacy 2022", "Lacy 2022_j2"]
 
@@ -338,8 +343,8 @@ def test_default_job_ids_are_short_and_unique(tmp_path):
     queue = JobQueue(runner=lambda _job: None)
     intake = Intake(FakeDownloader(), queue, inbox=tmp_path / "inbox", workdir=tmp_path)
 
-    intake.accept(OWNER, _doc())
-    intake.accept(OWNER, _doc())
+    _accept(intake, _doc())
+    _accept(intake, _doc())
 
     ids = [job.job_id for job in queue.pending()]
     assert len(set(ids)) == len(ids)
@@ -363,7 +368,7 @@ def test_incomplete_read_is_a_download_failure(tmp_path):
     error = http.client.IncompleteRead(b"%PDF-", 1000)
     intake, queue = _intake(tmp_path, FakeDownloader(error=error))
 
-    assert intake.accept(OWNER, _doc()) == DOWNLOAD_FAILED
+    assert _accept(intake, _doc()) == DOWNLOAD_FAILED
     assert queue.pending() == []
 
 
@@ -372,6 +377,26 @@ def test_existing_output_dir_gets_job_id_suffix(tmp_path):
     (outputs / "Lacy 2022").mkdir(parents=True)
     intake, queue = _intake(tmp_path, outputs=outputs)
 
-    intake.accept(OWNER, _doc())
+    _accept(intake, _doc())
 
     assert queue.pending()[0].stem == "Lacy 2022_j1"
+
+
+def test_transient_download_failure_retries_before_queueing(tmp_path):
+    class Interrupted(FakeDownloader):
+        interrupted = False
+
+        def download_file(self, file_path, dest):
+            if not self.interrupted:
+                self.interrupted = True
+                dest.write_bytes(b"partial")
+                raise ConnectionResetError
+            assert not dest.exists()
+            super().download_file(file_path, dest)
+
+    downloader = Interrupted()
+    intake, queue = _intake(tmp_path, downloader)
+    assert _accept(intake, _doc()) != DOWNLOAD_FAILED
+    assert downloader.file_ids == ["F1"]
+    assert len(queue.pending()) == 1
+    assert queue.pending()[0].pdf_path.read_bytes() == PDF_BYTES
