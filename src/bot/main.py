@@ -21,7 +21,7 @@ from src.bot.intake import Intake
 from src.bot.jobs import JobQueue
 from src.bot.runner import ClaudeRunner
 from src.bot.telegram_api import TelegramClient
-from src.bot.workspace import Isolation
+from src.bot.workspace import SHARED_TMP_DIRS, Isolation
 from src.utils.rich_logging import configure_logging
 
 if TYPE_CHECKING:
@@ -68,6 +68,7 @@ def disable_dumpable(
 def build_isolation(  # noqa: PLR0913 - keyword-only test seams
     workdir: Path,
     *,
+    shared_tmp: tuple[Path, ...],
     euid: int | None = None,
     jobs_dir: Path = JOBS_DIR,
     home_template: Path = HOME_TEMPLATE,
@@ -97,6 +98,7 @@ def build_isolation(  # noqa: PLR0913 - keyword-only test seams
         raise FileNotFoundError(msg)
     isolation = Isolation(
         app_dir=workdir,
+        shared_tmp=shared_tmp,
         jobs_dir=jobs_dir,
         outputs_dir=workdir / "outputs",
         home_template=home_template,
@@ -149,7 +151,9 @@ def main(env: Mapping[str, str] | None = None) -> int:
     # One instance, so Telegram edits and per-job snapshots share its lock.
     glossary = Glossary(Path.cwd() / "glossary.json")
     try:
-        isolation = build_isolation(Path.cwd(), glossary=glossary)
+        isolation = build_isolation(
+            Path.cwd(), shared_tmp=SHARED_TMP_DIRS, glossary=glossary
+        )
     except FileNotFoundError as exc:
         logger.error("작업 격리를 준비하지 못해 시작하지 않습니다: %s", exc)  # noqa: TRY400
         return 1

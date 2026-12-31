@@ -32,6 +32,12 @@ JOB = Job("j1", OWNER, "Lacy 2022.pdf", "Lacy 2022", Path("inbox/Lacy 2022.pdf")
 RUN_SIGNATURE = inspect.signature(run_in_group)
 
 
+@pytest.fixture(autouse=True)
+def _prevent_host_process_sweep(monkeypatch):
+    # Even if pytest itself runs as PID 1, never scan or signal host processes.
+    monkeypatch.setattr("src.bot.runner.kill_same_uid_strays", lambda: 0)
+
+
 class FakeNotifier:
     def __init__(self):
         self.messages: list[tuple[int, str]] = []

@@ -596,14 +596,14 @@ def test_poll_once_advances_even_when_reply_fails():
 
 
 def test_isolation_is_off_and_warned_when_not_root(tmp_path, caplog):
-    assert build_isolation(tmp_path, euid=1000, pid=4321) is None
+    assert build_isolation(tmp_path, shared_tmp=(), euid=1000, pid=4321) is None
     assert "격리" in caplog.text
     assert "남은 프로세스도 정리하지 않습니다" in caplog.text
 
 
 def test_non_root_pid_1_warning_does_not_claim_missing_cleanup(tmp_path, caplog):
     # As PID 1 the runner still sweeps same-UID strays after each job.
-    assert build_isolation(tmp_path, euid=1000, pid=1) is None
+    assert build_isolation(tmp_path, shared_tmp=(), euid=1000, pid=1) is None
     assert "격리" in caplog.text
     assert "정리하지 않습니다" not in caplog.text
 
@@ -615,7 +615,17 @@ def test_isolation_is_built_and_reset_when_root(tmp_path):
     template = tmp_path / "claude-home"
     (template / ".claude").mkdir(parents=True)
 
-    iso = build_isolation(tmp_path, euid=0, jobs_dir=jobs, home_template=template)
+    shared = tmp_path / "shared-tmp"
+    shared.mkdir()
+    with patch("src.bot.workspace._remove_owned") as cleanup:
+        iso = build_isolation(
+            tmp_path,
+            euid=0,
+            jobs_dir=jobs,
+            home_template=template,
+            shared_tmp=(shared,),
+        )
+    assert [call.args[0] for call in cleanup.call_args_list] == [shared]
 
     assert iso is not None
     assert iso.home_template == template
@@ -632,6 +642,7 @@ def test_isolation_snapshots_through_the_shared_glossary(tmp_path):
         tmp_path,
         euid=0,
         jobs_dir=tmp_path / "jobs",
+        shared_tmp=(),
         home_template=template,
         glossary=glossary,
     )
@@ -647,6 +658,7 @@ def test_isolation_refuses_missing_home_template(tmp_path):
             tmp_path,
             euid=0,
             jobs_dir=tmp_path / "jobs",
+            shared_tmp=(),
             home_template=tmp_path / "claude-home",
         )
 
