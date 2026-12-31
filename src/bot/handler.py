@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
 
     from src.bot.glossary import Glossary
+    from src.bot.updates import UpdateJournal
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,8 @@ def handle_update(  # noqa: PLR0913, PLR0917 - glossary wiring is optional
     intake: Acceptor,
     glossary: Glossary | None = None,
     bot_username: str | None = None,
+    *,
+    journal: UpdateJournal,
 ) -> None:
     """Reply to one update. Chats outside ``allowed`` are dropped silently.
 
@@ -61,6 +64,27 @@ def handle_update(  # noqa: PLR0913, PLR0917 - glossary wiring is optional
     if chat_id not in allowed:
         logger.info("허용되지 않은 채팅의 메시지를 무시했습니다: %s", chat_id)
         return
+    update_id = update["update_id"]
+    if not journal.claim(update_id, message):
+        return
+    try:
+        _respond(message, chat_id, client, intake, glossary, bot_username)
+    except Exception:
+        logger.exception(
+            "업데이트 %d 처리 실패. 재실행 전 확인이 필요합니다.", update_id
+        )
+    else:
+        journal.complete(update_id)
+
+
+def _respond(  # noqa: PLR0913, PLR0917 - same collaborators as handle_update
+    message: dict[str, Any],
+    chat_id: int,
+    client: Sender,
+    intake: Acceptor,
+    glossary: Glossary | None,
+    bot_username: str | None,
+) -> None:
     document = message.get("document")
     text = message.get("text")
     if glossary is not None and isinstance(text, str):

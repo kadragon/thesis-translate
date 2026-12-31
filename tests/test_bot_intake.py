@@ -375,3 +375,23 @@ def test_existing_output_dir_gets_job_id_suffix(tmp_path):
     intake.accept(OWNER, _doc())
 
     assert queue.pending()[0].stem == "Lacy 2022_j1"
+
+
+def test_transient_download_failure_retries_before_queueing(tmp_path):
+    class Interrupted(FakeDownloader):
+        interrupted = False
+
+        def download_file(self, file_path, dest):
+            if not self.interrupted:
+                self.interrupted = True
+                dest.write_bytes(b"partial")
+                raise ConnectionResetError
+            assert not dest.exists()
+            super().download_file(file_path, dest)
+
+    downloader = Interrupted()
+    intake, queue = _intake(tmp_path, downloader)
+    assert intake.accept(OWNER, _doc()) != DOWNLOAD_FAILED
+    assert downloader.file_ids == ["F1"]
+    assert len(queue.pending()) == 1
+    assert queue.pending()[0].pdf_path.read_bytes() == PDF_BYTES

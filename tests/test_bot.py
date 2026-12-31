@@ -32,9 +32,16 @@ from src.bot.main import (
 )
 from src.bot.main import main as bot_main
 from src.bot.telegram_api import TelegramClient
+from src.bot.updates import open_journal
 
 OWNER = 111
 ALLOWED = frozenset({OWNER})
+
+
+@pytest.fixture
+def journal(tmp_path):
+    with open_journal(tmp_path / "inbox", "test_bot") as log:
+        yield log
 
 
 class FakeClient:
@@ -71,45 +78,48 @@ def _doc_update(chat_id, update_id=1, **document):
     }
 
 
-def _handle(update):
+def _handle(journal, update):
     client, intake = FakeClient(), FakeIntake()
-    handle_update(update, ALLOWED, client, intake)
+    handle_update(update, ALLOWED, client, intake, journal=journal)
     return client, intake
 
 
-def test_non_allowlisted_chat_gets_no_reply_and_no_download():
-    client, intake = _handle(_doc_update(999))
+def test_non_allowlisted_chat_gets_no_reply_and_no_download(journal):
+    client, intake = _handle(journal, _doc_update(999))
 
     assert client.sent == []
     assert intake.accepted == []
 
 
-def test_allowlisted_pdf_goes_to_intake_and_reply_is_its_answer():
-    client, intake = _handle(_doc_update(OWNER, file_name="Lacy 2022.pdf"))
+def test_allowlisted_pdf_goes_to_intake_and_reply_is_its_answer(journal):
+    client, intake = _handle(journal, _doc_update(OWNER, file_name="Lacy 2022.pdf"))
 
     assert [doc["file_name"] for _, doc in intake.accepted] == ["Lacy 2022.pdf"]
     assert client.sent == [(OWNER, "접수")]
 
 
-def test_pdf_detected_by_extension_when_mime_is_generic():
+def test_pdf_detected_by_extension_when_mime_is_generic(journal):
     _, intake = _handle(
-        _doc_update(OWNER, file_name="a.PDF", mime_type="application/octet-stream")
+        journal,
+        _doc_update(OWNER, file_name="a.PDF", mime_type="application/octet-stream"),
     )
 
     assert len(intake.accepted) == 1
 
 
-def test_non_pdf_document_is_rejected():
+def test_non_pdf_document_is_rejected(journal):
     client, intake = _handle(
-        _doc_update(OWNER, file_name="a.docx", mime_type="application/msword")
+        journal, _doc_update(OWNER, file_name="a.docx", mime_type="application/msword")
     )
 
     assert intake.accepted == []
     assert client.sent == [(OWNER, NOT_PDF)]
 
 
-def test_pdf_over_download_limit_is_rejected_before_download():
-    client, intake = _handle(_doc_update(OWNER, file_size=MAX_DOWNLOAD_BYTES + 1))
+def test_pdf_over_download_limit_is_rejected_before_download(journal):
+    client, intake = _handle(
+        journal, _doc_update(OWNER, file_size=MAX_DOWNLOAD_BYTES + 1)
+    )
 
     assert intake.accepted == []
     assert client.sent == [(OWNER, TOO_LARGE)]
@@ -119,19 +129,19 @@ def test_hint_has_no_markdown_backticks():
     assert "`" not in HINT
 
 
-def test_text_message_gets_hint():
+def test_text_message_gets_hint(journal):
     client, _ = _handle(
-        {"update_id": 1, "message": {"chat": {"id": OWNER}, "text": "안녕"}}
+        journal, {"update_id": 1, "message": {"chat": {"id": OWNER}, "text": "안녕"}}
     )
 
     assert client.sent == [(OWNER, HINT)]
 
 
-def _text_update(chat_id, text):
-    return {"update_id": 1, "message": {"chat": {"id": chat_id}, "text": text}}
+def _text_update(chat_id, text, update_id=1):
+    return {"update_id": update_id, "message": {"chat": {"id": chat_id}, "text": text}}
 
 
-def test_allowlisted_arrow_text_adds_to_glossary(tmp_path):
+def test_allowlisted_arrow_text_adds_to_glossary(tmp_path, journal):
     path = tmp_path / "glossary.json"
     client, intake = FakeClient(), FakeIntake()
 
@@ -140,6 +150,7 @@ def test_allowlisted_arrow_text_adds_to_glossary(tmp_path):
         ALLOWED,
         client,
         intake,
+        journal=journal,
         glossary=Glossary(path),
     )
 
@@ -150,20 +161,25 @@ def test_allowlisted_arrow_text_adds_to_glossary(tmp_path):
     assert "frames of reference → 준거 틀" in client.sent[0][1]
 
 
-def test_non_allowlisted_glossary_command_gets_no_reply_and_no_write(tmp_path):
+def test_non_allowlisted_glossary_command_gets_no_reply_and_no_write(tmp_path, journal):
     path = tmp_path / "glossary.json"
     client, intake = FakeClient(), FakeIntake()
 
     for text in ("a → 가", "/glossary", "/delete a"):
         handle_update(
-            _text_update(999, text), ALLOWED, client, intake, glossary=Glossary(path)
+            _text_update(999, text),
+            ALLOWED,
+            client,
+            intake,
+            journal=journal,
+            glossary=Glossary(path),
         )
 
     assert client.sent == []
     assert not path.exists()
 
 
-def test_glossary_list_sends_each_chunk_as_its_own_message(tmp_path):
+def test_glossary_list_sends_each_chunk_as_its_own_message(tmp_path, journal):
     path = tmp_path / "glossary.json"
     path.write_text(
         json.dumps(
@@ -179,6 +195,7 @@ def test_glossary_list_sends_each_chunk_as_its_own_message(tmp_path):
         ALLOWED,
         client,
         intake,
+        journal=journal,
         glossary=Glossary(path),
     )
 
@@ -186,7 +203,7 @@ def test_glossary_list_sends_each_chunk_as_its_own_message(tmp_path):
     assert all(len(text) <= MAX_MESSAGE_CHARS for _, text in client.sent)
 
 
-def test_plain_text_still_gets_hint_with_glossary(tmp_path):
+def test_plain_text_still_gets_hint_with_glossary(tmp_path, journal):
     client, intake = FakeClient(), FakeIntake()
 
     handle_update(
@@ -194,24 +211,26 @@ def test_plain_text_still_gets_hint_with_glossary(tmp_path):
         ALLOWED,
         client,
         intake,
+        journal=journal,
         glossary=Glossary(tmp_path / "g.json"),
     )
 
     assert client.sent == [(OWNER, HINT)]
 
 
-def test_command_for_another_bot_gets_no_reply_and_no_write(tmp_path):
+def test_command_for_another_bot_gets_no_reply_and_no_write(tmp_path, journal):
     path = tmp_path / "glossary.json"
     path.write_text('[{"term": "a", "translation": "가"}]', encoding="utf-8")
     before = path.read_bytes()
     client, intake = FakeClient(), FakeIntake()
 
-    for text in ("/delete@other_bot a", "/glossary@other_bot"):
+    for index, text in enumerate(("/delete@other_bot a", "/glossary@other_bot"), 1):
         handle_update(
-            _text_update(OWNER, text),
+            _text_update(OWNER, text, index),
             ALLOWED,
             client,
             intake,
+            journal=journal,
             glossary=Glossary(path),
             bot_username="thesis_bot",
         )
@@ -220,7 +239,7 @@ def test_command_for_another_bot_gets_no_reply_and_no_write(tmp_path):
     assert path.read_bytes() == before
 
 
-def test_command_for_this_bot_is_handled(tmp_path):
+def test_command_for_this_bot_is_handled(tmp_path, journal):
     path = tmp_path / "glossary.json"
     path.write_text('[{"term": "a", "translation": "가"}]', encoding="utf-8")
     client, intake = FakeClient(), FakeIntake()
@@ -230,6 +249,7 @@ def test_command_for_this_bot_is_handled(tmp_path):
         ALLOWED,
         client,
         intake,
+        journal=journal,
         glossary=Glossary(path),
         bot_username="thesis_bot",
     )
@@ -238,7 +258,7 @@ def test_command_for_this_bot_is_handled(tmp_path):
     assert len(client.sent) == 1
 
 
-def test_poll_once_passes_the_bot_username_to_glossary_commands(tmp_path):
+def test_poll_once_passes_the_bot_username_to_glossary_commands(tmp_path, journal):
     path = tmp_path / "glossary.json"
     path.write_text('[{"term": "a", "translation": "가"}]', encoding="utf-8")
     client = FakeClient([_text_update(OWNER, "/glossary@thesis_bot")])
@@ -248,6 +268,7 @@ def test_poll_once_passes_the_bot_username_to_glossary_commands(tmp_path):
         ALLOWED,
         FakeIntake(),
         offset=None,
+        journal=journal,
         glossary=Glossary(path),
         bot_username="thesis_bot",
     )
@@ -256,19 +277,21 @@ def test_poll_once_passes_the_bot_username_to_glossary_commands(tmp_path):
     assert "a → 가" in client.sent[0][1]
 
 
-def test_update_without_message_is_ignored():
-    client, _ = _handle({"update_id": 1, "edited_message": {"chat": {"id": OWNER}}})
+def test_update_without_message_is_ignored(journal):
+    client, _ = _handle(
+        journal, {"update_id": 1, "edited_message": {"chat": {"id": OWNER}}}
+    )
 
     assert client.sent == []
 
 
-def test_poll_once_handles_updates_and_advances_offset():
+def test_poll_once_handles_updates_and_advances_offset(journal):
     client, intake = (
         FakeClient([_doc_update(OWNER, 5), _doc_update(999, 6)]),
         FakeIntake(),
     )
 
-    offset = poll_once(client, ALLOWED, intake, offset=None)
+    offset = poll_once(client, ALLOWED, intake, offset=None, journal=journal)
 
     assert offset == 6 + 1
     assert client.offsets == [None]
@@ -276,10 +299,13 @@ def test_poll_once_handles_updates_and_advances_offset():
     assert [chat for chat, _ in client.sent] == [OWNER]
 
 
-def test_poll_once_keeps_offset_when_no_updates():
+def test_poll_once_keeps_offset_when_no_updates(journal):
     offset = 3
 
-    assert poll_once(FakeClient(), ALLOWED, FakeIntake(), offset=offset) == offset
+    assert (
+        poll_once(FakeClient(), ALLOWED, FakeIntake(), offset=offset, journal=journal)
+        == offset
+    )
 
 
 def test_parse_chat_ids_accepts_commas_spaces_and_negative_ids():
@@ -562,7 +588,7 @@ def test_main_refuses_to_start_when_hardening_fails():
         assert bot_main(env) == 1
 
 
-def test_poll_once_survives_a_failing_update_and_still_advances():
+def test_poll_once_survives_a_failing_update_and_still_advances(journal):
     class BoomIntake(FakeIntake):
         def accept(self, chat_id, document):
             if document["file_name"] == "boom.pdf":
@@ -574,16 +600,17 @@ def test_poll_once_survives_a_failing_update_and_still_advances():
     )
     intake = BoomIntake()
 
-    offset = poll_once(client, ALLOWED, intake, offset=None)
+    offset = poll_once(client, ALLOWED, intake, offset=None, journal=journal)
 
     assert offset == 6 + 1
+    assert poll_once(client, ALLOWED, intake, None, journal=journal) == offset
     assert len(intake.accepted) == 1
 
 
 BLOCKED = "403 Forbidden: bot was blocked by the user"
 
 
-def test_poll_once_advances_even_when_reply_fails():
+def test_poll_once_advances_even_when_reply_fails(journal):
     class FailingSend(FakeClient):
         def send_message(self, _chat_id, _text):
             raise OSError(BLOCKED)
@@ -591,7 +618,8 @@ def test_poll_once_advances_even_when_reply_fails():
     client = FailingSend([_doc_update(OWNER, 9)])
     intake = FakeIntake()
 
-    assert poll_once(client, ALLOWED, intake, offset=None) == 9 + 1
+    for _ in range(2):
+        assert poll_once(client, ALLOWED, intake, offset=None, journal=journal) == 9 + 1
     assert len(intake.accepted) == 1
 
 
@@ -718,3 +746,131 @@ def test_non_transient_poll_failure_warns_immediately(exc, caplog):
         PollFailures().record(exc)
 
     assert [r.levelno for r in caplog.records] == [logging.WARNING]
+
+
+def test_repeated_ids_and_stale_offsets(journal):
+    updates = [_doc_update(OWNER, i, file_id=str(i)) for i in (8, 7, 8, 5)]
+    client, intake = FakeClient(updates), FakeIntake()
+    offset = poll_once(client, ALLOWED, intake, 7, journal=journal)
+    assert [doc["file_id"] for _, doc in intake.accepted] == ["7", "8"]
+    assert offset == 8 + 1
+
+
+def test_repeated_updates_do_not_enqueue_twice_after_restart(tmp_path):
+    inbox = tmp_path / "inbox"
+    queue = JobQueue(lambda _job: None)
+    client = FakeClient([_doc_update(OWNER, i) for i in (8, 7, 8, 5)])
+    download = Mock()
+    download.download_file.side_effect = lambda _, dest: dest.write_bytes(b"%PDF-")
+    intake = Intake(
+        download, queue, inbox=inbox, workdir=tmp_path, count_pages=lambda _: None
+    )
+    with open_journal(inbox, "test_bot") as journal:
+        offset = poll_once(client, ALLOWED, intake, 7, journal=journal)
+        assert offset == 8 + 1
+        assert poll_once(client, ALLOWED, intake, offset, journal=journal) == offset
+    client.updates = [_doc_update(OWNER, i) for i in (7, 8, 9)]
+    with open_journal(inbox, "test_bot") as journal:
+        assert poll_once(client, ALLOWED, intake, None, journal=journal) == 9 + 1
+    unique_count = len({7, 8, 9})
+    assert len(queue.pending()) == unique_count
+    assert download.download_file.call_count == unique_count
+    assert len(client.sent) == unique_count
+
+
+def test_journal_failure_does_not_ack_or_repeat_earlier_jobs(journal):
+    client = FakeClient([_doc_update(OWNER, 5), _doc_update(OWNER, 6)])
+    intake = FakeIntake()
+    claim = journal.claim
+
+    def fail_second(update_id, message):
+        if update_id == client.updates[1]["update_id"]:
+            msg = "disk full"
+            raise OSError(msg)
+        return claim(update_id, message)
+
+    with (
+        patch.object(journal, "claim", side_effect=fail_second),
+        pytest.raises(OSError, match="disk full"),
+    ):
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    assert len(intake.accepted) == 1
+    assert poll_once(client, ALLOWED, intake, None, journal=journal) == 6 + 1
+    assert len(intake.accepted) == len(client.updates)
+
+
+def test_no_claim_for_unauthorized_chat(journal):
+    client = FakeClient([_doc_update(999, 5)])
+    with patch.object(journal, "claim") as claim:
+        assert poll_once(client, ALLOWED, FakeIntake(), None, journal=journal) == 5 + 1
+    claim.assert_not_called()
+    assert not client.sent
+
+
+def test_partial_glossary_edit_is_not_replayed(tmp_path, journal):
+    path = tmp_path / "glossary.json"
+    glossary = Glossary(path)
+    glossary.add([("term", "번역")])
+    client = FakeClient([_text_update(OWNER, "/delete term")])
+    with patch.object(client, "send_message", side_effect=TimeoutError):
+        poll_once(client, ALLOWED, FakeIntake(), None, glossary, journal=journal)
+    glossary.add([("term", "수정")])
+    poll_once(client, ALLOWED, FakeIntake(), None, glossary, journal=journal)
+    assert glossary.entries() == [{"term": "term", "translation": "수정"}]
+    assert not client.sent
+
+
+def test_failed_update_keeps_locator_only_and_does_not_replay(tmp_path):
+    inbox = tmp_path / "inbox"
+    update = _doc_update(OWNER, 42)
+    update["message"]["message_id"] = 73
+    client, intake = FakeClient([update, _doc_update(OWNER, 43)]), FakeIntake()
+    with (
+        open_journal(inbox, "test_bot") as log,
+        patch.object(client, "send_message", side_effect=[TimeoutError, None]),
+    ):
+        assert poll_once(client, ALLOWED, intake, None, journal=log) == 43 + 1
+    with open_journal(inbox, "test_bot") as log:
+        poll_once(client, ALLOWED, intake, None, journal=log)
+        rows = log.db.execute(
+            "SELECT update_id, chat_id, message_id FROM updates ORDER BY update_id"
+        )
+        assert rows.fetchall() == [(42, OWNER, 73), (43, None, None)]
+    assert len(intake.accepted) == len(client.updates)
+    path = inbox / ".telegram" / "updates.sqlite3"
+    assert b"paper.pdf" not in path.read_bytes()
+
+
+def test_download_failure_does_not_multiply_get_file_retries(tmp_path):
+    queue = JobQueue(lambda _job: None)
+    intake = Intake(
+        TelegramClient("t0k"), queue, inbox=tmp_path / "inbox", workdir=tmp_path
+    )
+    with patch("src.bot.telegram_api.urlopen", side_effect=TimeoutError) as request:
+        assert intake.accept(OWNER, {"file_id": "F1"}) == DOWNLOAD_FAILED
+    assert request.call_count == 2  # noqa: PLR2004 - getFile retries once
+    assert queue.pending() == []
+
+
+def test_interrupted_claim_is_not_replayed_after_restart(tmp_path, caplog):
+    inbox = tmp_path / "inbox"
+    client = FakeClient([_doc_update(OWNER, 42)])
+    intake = FakeIntake()
+    with (
+        open_journal(inbox, "test_bot") as journal,
+        patch.object(journal, "complete", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    with open_journal(inbox, "test_bot") as journal:
+        poll_once(client, ALLOWED, intake, None, journal=journal)
+    assert "업데이트 42" in caplog.text
+    assert len(intake.accepted) == 1
+
+
+def test_old_receipts_do_not_block_reused_ids_after_inactivity(journal):
+    update = _doc_update(OWNER, 42)
+    assert journal.claim(42, update["message"])
+    journal.complete(42)
+    journal.db.execute("UPDATE updates SET received = unixepoch('now', '-8 days')")
+    assert journal.claim(42, update["message"])

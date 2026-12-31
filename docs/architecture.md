@@ -12,7 +12,7 @@
 | `src/hwpx_cli.py` | Aligned HWPX export and table JSON commands | `core`, `utils`, stdlib, `python-hwpx` |
 | `src/utils/` | Output formatting, Rich logging, UTF-8 text reads | stdlib, `rich` |
 | `src/main.py` | `thesis-translate` CLI for extract, verify, terms-check, format, polish, dual and HWPX commands | `core`, `utils`, `hwpx_cli`, stdlib |
-| `src/bot/` | Telegram bot: `config` (env), `telegram_api` (urllib client), `handler` (allowlist, PDF/size checks), `intake` (download, stem), `jobs` (queue), `runner`, `workspace`, `glossary`, `main` (poll loop, wiring) | `main`, `core`, `utils`, stdlib |
+| `src/bot/` | Telegram bot: `config` (env), `telegram_api` (urllib client), `handler` (allowlist, PDF/size checks), `intake` (download, stem), `jobs` (queue), `updates` (local receipts), `runner`, `workspace`, `glossary`, `main` (poll loop, wiring) | `main`, `core`, `utils`, stdlib |
 
 Dependency direction: `bot` → `main`/`core`/`utils`. `core` never imports `bot` or `main`.
 
@@ -47,8 +47,16 @@ Telegram ──long poll──▶ src/bot (receive, allowlist, queue)
 ```
 
 - **Transport**: long polling (`getUpdates`); no public endpoint or webhook needed.
-  `poll_once` advances the offset before handling each update and logs per-update
-  errors, so a failing update is never replayed (a replay would queue the PDF again).
+  `poll_once` processes each batch in ID order, skipping IDs below the offset.
+  After the allowlist gate, a SQLite receipt keyed by bot username and update ID
+  commits before any download, queue insertion, glossary edit or reply. A repeated
+  ID is skipped even on restart with the same inbox. A receipt write failure
+  aborts the poll without advancing its caller's offset. A handler exception
+  leaves the message locator for manual review and later updates can proceed.
+  Only the file transfer retries once on transient errors, independently of
+  the existing `getFile` timeout retry. Never retry a whole handler on a lost reply.
+  Receipts expire on the next claim after two days, beyond Telegram's
+  [24-hour delivery window](https://core.telegram.org/bots/api#getting-updates).
 - **Access**: drop any update whose chat ID is not in `TELEGRAM_ALLOWED_CHAT_IDS` before
   downloading anything (golden principle 2).
 - **Input**: accept `application/pdf` or a case-insensitive `.pdf` filename. Reject a

@@ -9,6 +9,7 @@ import os
 import re
 import subprocess
 from typing import TYPE_CHECKING, Any, Protocol
+from urllib.error import HTTPError, URLError
 from uuid import uuid4
 
 from src.bot.jobs import Job
@@ -135,8 +136,7 @@ class Intake:
         self._inbox.mkdir(parents=True, exist_ok=True)
         pdf_path = self._inbox / f"{stem}.pdf"
         try:
-            remote = self._downloader.get_file(document["file_id"])
-            self._downloader.download_file(remote, pdf_path)
+            self._download(document["file_id"], pdf_path)
         except (
             OSError,
             RuntimeError,
@@ -162,6 +162,26 @@ class Intake:
             f"{received} 앞에 {position - 1}건이 있어 "
             "차례가 되면 번역을 시작하고 알려 드립니다."
         )
+
+    def _download(self, file_id: str, dest: Path) -> None:
+        # Only the read-only file requests are safe to repeat. A lost receipt
+        # after queue.put must never send the update back through accept().
+        remote = self._downloader.get_file(file_id)
+        try:
+            self._downloader.download_file(remote, dest)
+        except (
+            ConnectionError,
+            TimeoutError,
+            URLError,
+            http.client.HTTPException,
+        ) as exc:
+            if (
+                isinstance(exc, HTTPError)
+                and exc.code < http.HTTPStatus.INTERNAL_SERVER_ERROR
+            ):
+                raise
+            dest.unlink(missing_ok=True)
+            self._downloader.download_file(remote, dest)
 
     def _free_stem(self, stem: str, job_id: str) -> str:
         suffixes = _SHARED_SUFFIXES if self._outputs is None else _TEXT_SUFFIXES

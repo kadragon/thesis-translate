@@ -205,9 +205,27 @@ Above 50 MiB or on upload failure, retrieve the selected file from the server pa
 the reply. TXT fallback applies to export failures only.
 
 **Bot: `업데이트 수신 실패(연속 N회)`** — `getUpdates` failed; the loop retries in 5 s and the
-offset is kept, so no update is lost. Connection resets, dropped connections, timeouts, and
+offset is kept. Connection resets, dropped connections, timeouts, and
 Telegram 5xx log at INFO; WARNING appears from the 3rd consecutive failure (outage) or at once
 for a 4xx (401 bad token, 409 another poller on the same token).
+
+**Bot reports an update that needs review** — check the job logs, inbox,
+outputs and glossary before asking for a fresh message. An interrupted handler
+may have completed its work, even when its reply failed. The bot never
+automatically repeats that handler. For an allowlisted message the bot records
+its chat and message IDs in `inbox/.telegram/updates.sqlite3` before dispatch.
+Success clears both IDs. To locate unresolved messages, run this read-only
+query on that database in the bot's private environment.
+
+```sql
+SELECT bot, update_id, chat_id, message_id FROM updates WHERE chat_id IS NOT NULL;
+```
+
+The journal stores no message body, document, or token. A new claim prunes
+receipts older than 48 hours, including unresolved ones. Recreating the container
+removes the journal along with the inbox. The in-memory queue is lost even
+on process restart. Receipts prevent duplicate dispatch while retained and
+cannot establish whether a job finished or a reply arrived.
 
 **Compose: `bind source path does not exist: …/glossary.json`** — deploy with
 `scripts/deploy.sh`, or create the file first (see *Container (deployment)*).

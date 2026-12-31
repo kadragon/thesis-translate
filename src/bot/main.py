@@ -21,6 +21,7 @@ from src.bot.intake import Intake
 from src.bot.jobs import JobQueue
 from src.bot.runner import ClaudeRunner
 from src.bot.telegram_api import TelegramClient
+from src.bot.updates import open_journal
 from src.bot.workspace import SHARED_TMP_DIRS, Isolation
 from src.utils.rich_logging import configure_logging
 
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
 
     from src.bot.config import BotConfig
     from src.bot.handler import Acceptor
+    from src.bot.updates import UpdateJournal
 
 logger = logging.getLogger(__name__)
 
@@ -121,16 +123,19 @@ def poll_once(  # noqa: PLR0913, PLR0917 - glossary wiring is optional
     offset: int | None,
     glossary: Glossary | None = None,
     bot_username: str | None = None,
+    *,
+    journal: UpdateJournal,
 ) -> int | None:
-    """Fetch one batch, handle each update, and return the next offset."""
-    for update in client.get_updates(offset, POLL_TIMEOUT_SECONDS):
-        # Advance first: a failing update is logged and skipped, never replayed
-        # (a replay would queue the same PDF again).
-        offset = update["update_id"] + 1
-        try:
-            handle_update(update, allowed, client, intake, glossary, bot_username)
-        except Exception:
-            logger.exception("업데이트 %s 처리 실패", update.get("update_id"))
+    """Advance only after dispatch or a durable record of uncertain work."""
+    updates = client.get_updates(offset, POLL_TIMEOUT_SECONDS)
+    for update in sorted(updates, key=lambda item: item["update_id"]):
+        update_id = update["update_id"]
+        if offset is not None and update_id < offset:
+            continue
+        handle_update(
+            update, allowed, client, intake, glossary, bot_username, journal=journal
+        )
+        offset = update_id + 1
     return offset
 
 
@@ -231,21 +236,23 @@ def _serve(  # pragma: no cover - network loop
     # SIGTERM may land anywhere, including the retry sleep; stop cleanly either way.
     with contextlib.suppress(KeyboardInterrupt):
         bot_username = _bot_username(client)
-        while True:
-            try:
-                offset = poll_once(
-                    client,
-                    config.allowed_chat_ids,
-                    intake,
-                    offset,
-                    glossary,
-                    bot_username,
-                )
-            except Exception as exc:
-                failures.record(exc)
-                time.sleep(RETRY_DELAY_SECONDS)
-            else:
-                failures.reset()
+        with open_journal(workdir / "inbox", bot_username) as journal:
+            while True:
+                try:
+                    offset = poll_once(
+                        client,
+                        config.allowed_chat_ids,
+                        intake,
+                        offset,
+                        glossary,
+                        bot_username,
+                        journal=journal,
+                    )
+                except Exception as exc:
+                    failures.record(exc)
+                    time.sleep(RETRY_DELAY_SECONDS)
+                else:
+                    failures.reset()
     logger.info("봇을 종료합니다.")
 
 
