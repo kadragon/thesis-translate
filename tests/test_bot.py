@@ -949,3 +949,15 @@ def test_failed_receipt_write_discards_only_unqueued_download(tmp_path, journal)
     assert not queue.pending()
     assert list(inbox.glob("*.pdf")) == [existing]
     assert existing.read_bytes() == b"existing"
+
+
+def test_failed_first_poll_after_idle_never_reuses_old_offset(journal):
+    client, intake = FakeClient([_doc_update(OWNER, 900000)]), FakeIntake()
+    offset = poll_once(client, ALLOWED, intake, None, journal=journal)
+    journal.last_update -= 8 * 24 * 60 * 60
+    client.updates = [_doc_update(OWNER, 500)]
+    with patch.object(journal, "claim", side_effect=OSError), pytest.raises(OSError):
+        poll_once(client, ALLOWED, intake, offset, journal=journal)
+    assert poll_once(client, ALLOWED, intake, offset, journal=journal) == 500 + 1
+    assert client.offsets == [None, None, None]
+    assert len(intake.accepted) == 2  # noqa: PLR2004 - one per ID sequence

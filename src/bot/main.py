@@ -134,8 +134,6 @@ def poll_once(  # noqa: PLR0913, PLR0917 - glossary wiring is optional
     updates = client.get_updates(offset, POLL_TIMEOUT_SECONDS)
     if offset is not None:
         journal.confirm(offset)
-    if updates:
-        journal.last_update = time.monotonic()
     for update in sorted(updates, key=lambda item: item["update_id"]):
         update_id = update["update_id"]
         if offset is not None and update_id < offset:
@@ -144,6 +142,10 @@ def poll_once(  # noqa: PLR0913, PLR0917 - glossary wiring is optional
             update, allowed, client, intake, glossary, bot_username, journal=journal
         )
         offset = update_id + 1
+    # Publish freshness only with a successful batch. On failure the caller
+    # still holds the previous offset, which may belong to an expired sequence.
+    if updates:
+        journal.last_update = time.monotonic()
     return offset
 
 
