@@ -1,5 +1,7 @@
 # ScholarTranslate
 
+ScholarTranslate extracts text from English academic PDFs, checks Korean translations and exports editable HWPX documents. Supply your own translation or use Claude Code. See [Contributing](CONTRIBUTING.md) and the [MIT license](LICENSE).
+
 영어 학술 논문 PDF를 한국어로 번역하고 편집 가능한 한글 문서(HWPX)로 저장하는 도구입니다. Claude Code가 번역을 맡고, `thesis-translate` 명령줄 도구는 PDF 추출, 번역 검증, 문서 출력을 담당합니다. 이 도구는 외부 언어 모델 API를 직접 호출하지 않습니다.
 
 ## 흐름
@@ -11,14 +13,18 @@
 
 ## 준비
 
-- Python 3.12 이상과 [uv](https://docs.astral.sh/uv/)를 설치합니다.
-- PDF 추출에는 Poppler의 `pdftotext`가 필요합니다. macOS에서는 `brew install poppler`로 설치합니다. 텍스트가 없는 스캔본은 먼저 문자 인식(OCR)을 거쳐야 합니다.
-- 번역을 맡기려면 Claude Code를 설치하고 로그인합니다.
+**직접 번역한다면 Python, uv, Poppler만 준비하세요.** PDF 추출, 번역문 검증, 원문 병기본과 한글 문서 생성은 모두 로컬에서 할 수 있습니다. 운영자의 컴퓨터, 서버, 텔레그램 봇이나 Claude 계정은 필요 없습니다.
 
-저장소 최상위 폴더에서 실행합니다.
+- Python 3.12 이상과 [uv](https://docs.astral.sh/uv/)를 설치합니다.
+- PDF 추출에는 Poppler의 `pdftotext`가 필요합니다. macOS에서는 `brew install poppler`로, Ubuntu와 Debian에서는 `sudo apt install poppler-utils`로 설치합니다. 텍스트가 없는 스캔본은 먼저 문자 인식(OCR)을 거쳐야 합니다.
+
+이미 저장소를 복제했다면 최상위 폴더에서 `uv sync`부터 실행하세요.
 
 ```bash
+git clone https://github.com/kadragon/thesis-translate.git
+cd thesis-translate
 uv sync
+uv run thesis-translate --help
 cp glossary.json.example glossary.json   # 공통 용어집을 처음 만들 때만 실행
 ```
 
@@ -26,7 +32,9 @@ cp glossary.json.example glossary.json   # 공통 용어집을 처음 만들 때
 
 ## 사용법
 
-Claude Code에 PDF 경로와 함께 "이 논문 번역해줘"라고 요청하면 [논문 번역 절차](.claude/skills/translate-paper/SKILL.md)를 따릅니다. 각 단계를 직접 실행할 때는 추출과 검증 사이에 번역문을 준비하세요.
+Claude에 번역을 맡기려면 Claude Code를 설치하고 본인 계정으로 로그인하세요. 논문 내용이 외부 서비스로 전송될 수 있으므로 먼저 이용 조건을 확인하세요. 저장소 최상위 폴더에서 Claude Code를 열고 PDF 경로와 함께 "이 논문 번역해줘"라고 요청하면 [논문 번역 절차](.claude/skills/translate-paper/SKILL.md)를 따릅니다. `translate-paper`는 저장소에 포함되어 있지만 7단계의 [`kr-style`](https://github.com/kadragon/agent-toolkit/tree/HEAD/prod/skills/kr-style)은 별도로 설치해야 합니다.
+
+`kr-style`이 없어도 아래 명령은 모두 실행할 수 있습니다. `polish --commas`는 쉼표만 정리하므로 문체는 직접 다듬으세요. 예시에서는 현재 폴더에 `paper.pdf`를 두고 추출한 원문 한 문단마다 번역문 한 문단을 한 줄에 씁니다.
 
 ```bash
 uv run thesis-translate extract paper.pdf --start-page 174
@@ -68,10 +76,16 @@ PDF에서 확인하기 어려운 서지 항목은 빈칸으로 남깁니다. 번
 
 ## 텔레그램 봇
 
+봇은 선택 사항입니다. 본인 봇을 운영할 때는 macOS나 Linux에서 Claude Code 인증과 위 스킬을 준비하세요. 일반 사용자로 실행하면 작업별 격리가 적용되지 않습니다.
+
 환경 변수 `TELEGRAM_BOT_TOKEN`에 봇 토큰을, `TELEGRAM_ALLOWED_CHAT_IDS`에 허용할 채팅 ID를 쉼표로 구분해 설정한 뒤 저장소 최상위 폴더에서 `uv run thesis-translate-bot`을 실행합니다. 봇은 허용된 채팅의 PDF만 받아 `claude -p`로 한 번에 한 편씩 번역합니다.
 
-검증에 실패하면 문서를 보내지 않습니다. 검증을 통과하면 한글 문서를 보내고, 한글 문서 생성에 실패하면 사유와 함께 번역문 TXT를 보냅니다. 전송할 파일이 50 MiB를 넘거나 업로드에 실패하면 서버의 파일 경로를 알려 줍니다. 컨테이너 배포 방법은 [운영 안내서](docs/runbook.md)에 있습니다.
+검증에 실패하면 문서를 보내지 않습니다. 검증을 통과하면 한글 문서를 보내고, 한글 문서 생성에 실패하면 사유와 함께 번역문 TXT를 보냅니다. 전송할 파일이 50 MiB를 넘거나 업로드에 실패하면 서버의 파일 경로를 알려 줍니다.
+
+기본 Docker 이미지는 빌드할 때 외부 저장소 `kadragon/agent-toolkit`에서 `prod@kadragon` 플러그인을 설치하므로 해당 저장소에 접근할 수 있어야 합니다. 컨테이너에서는 `CLAUDE_CODE_OAUTH_TOKEN`도 필요합니다. 운영자용 systemd 서비스의 경로(`%h/Dev/thesis-translate`)는 본인 환경에 맞게 바꾸세요. 컨테이너 배포 방법은 [운영 안내서](docs/runbook.md)에 있습니다.
 
 ## 라이선스
 
-MIT
+프로젝트 코드와 문서에는 [MIT 라이선스](LICENSE)가 적용됩니다. 복사하거나 배포할 때 저작권 표시와 허가문을 함께 유지하세요. 외부 도구와 라이브러리의 조건은 [제3자 고지](THIRD_PARTY.md)를 참고하세요.
+
+**논문 원문과 번역문에는 이 MIT 라이선스가 적용되지 않습니다.** 논문을 번역하고 원문이나 번역문을 공유할 권한이 있는지 확인할 책임은 사용자에게 있습니다. 오류를 제보할 때는 [기여 안내](CONTRIBUTING.md)를 따라 주세요.
